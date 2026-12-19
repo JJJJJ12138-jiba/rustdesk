@@ -380,7 +380,8 @@ class AndroidRemoteGesturesState extends State<AndroidRemoteGestures>
                     ),
                     child: const Padding(
                       padding: EdgeInsets.symmetric(horizontal: 3, vertical: 8),
-                      child: Icon(Icons.mouse, size: 16, color: Colors.white70),
+                      child: Icon(Icons.drag_indicator,
+                          size: 16, color: Colors.white70),
                     ),
                   ),
                 ),

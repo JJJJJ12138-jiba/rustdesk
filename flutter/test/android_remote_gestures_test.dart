@@ -1,5 +1,6 @@
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_hbb/mobile/widgets/android_keyboard_shortcut.dart';
 import 'package:flutter_hbb/mobile/widgets/android_remote_gestures.dart';
 import 'package:flutter_hbb/mobile/widgets/android_sidebar.dart';
 import 'package:flutter_hbb/models/input_model.dart';
@@ -110,11 +111,11 @@ class _FfiModel extends Fake implements FfiModel {
 
 class _Ffi extends Fake implements FFI {
   @override
-  final inputModel = _Input();
+  final _Input inputModel = _Input();
   @override
-  final cursorModel = _Cursor();
+  final _Cursor cursorModel = _Cursor();
   @override
-  final canvasModel = _Canvas();
+  final _Canvas canvasModel = _Canvas();
   @override
   final _FfiModel ffiModel;
 
@@ -192,6 +193,58 @@ void main() {
     expect(ffi.inputModel.buttons.skip(2), [
       ('down', MouseButtons.left),
       ('up', MouseButtons.left),
+    ]);
+  });
+
+  testWidgets(
+      'keyboard shortcut isolates its taps and preserves right-click hold',
+      (tester) async {
+    final ffi = _Ffi(true);
+    final key = GlobalKey<AndroidRemoteGesturesState>();
+    var keyboardVisible = false;
+    await tester.pumpWidget(MaterialApp(
+      home: StatefulBuilder(builder: (context, setState) {
+        return Stack(
+          fit: StackFit.expand,
+          children: [
+            AndroidRemoteGestures(
+                key: key, ffi: ffi, child: const SizedBox.expand()),
+            AndroidKeyboardShortcut(
+              keyboardVisible: keyboardVisible,
+              onPointerDown: () => key.currentState?.cancelGesture(),
+              onToggle: () =>
+                  setState(() => keyboardVisible = !keyboardVisible),
+            ),
+          ],
+        );
+      }),
+    ));
+
+    final showIcon = find.byIcon(Icons.keyboard);
+    final hideIcon = find.byIcon(Icons.keyboard_hide);
+    await tester.tap(showIcon);
+    await tester.pump();
+    expect(hideIcon, findsOneWidget);
+    await tester.tap(hideIcon);
+    await tester.pump();
+    expect(showIcon, findsOneWidget);
+
+    final cancelled = await tester.startGesture(tester.getCenter(showIcon));
+    await cancelled.moveTo(const Offset(16, 100));
+    await cancelled.cancel();
+    await tester.pump(kLongPressTimeout);
+    expect(showIcon, findsOneWidget);
+    expect(ffi.inputModel.buttons, isEmpty);
+    expect(ffi.cursorModel.positions, isEmpty);
+
+    final edge = await tester.startGesture(const Offset(16, 100));
+    await tester.pump(const Duration(milliseconds: 250));
+    await tester.tapAt(const Offset(160, 100));
+    await tester.pump();
+    await edge.up();
+    expect(ffi.inputModel.buttons, [
+      ('down', MouseButtons.right),
+      ('up', MouseButtons.right),
     ]);
   });
 

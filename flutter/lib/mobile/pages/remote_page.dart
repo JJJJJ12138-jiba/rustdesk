@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_hbb/common/shared_state.dart';
 import 'package:flutter_hbb/common/widgets/toolbar.dart';
 import 'package:flutter_hbb/consts.dart';
+import 'package:flutter_hbb/mobile/widgets/android_keyboard_shortcut.dart';
 import 'package:flutter_hbb/mobile/widgets/android_remote_gestures.dart';
 import 'package:flutter_hbb/mobile/widgets/android_sidebar.dart';
 import 'package:flutter_hbb/mobile/widgets/floating_mouse.dart';
@@ -560,6 +561,24 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
   GlobalKey<AndroidRemoteGesturesState> get _androidGesturesKey =>
       gFFI.ffiModel.touchMode ? _androidTouchKey : _androidMouseKey;
 
+  bool get _remoteKeyboardVisible =>
+      keyboardVisibilityController.isVisible && _showEdit;
+
+  void _hideKeyboard() {
+    _showEdit = false;
+    gFFI.invokeMethod("enable_soft_keyboard", false);
+    _mobileFocusNode.unfocus();
+    _physicalFocusNode.requestFocus();
+  }
+
+  void _toggleAndroidKeyboard() {
+    if (_remoteKeyboardVisible) {
+      setState(_hideKeyboard);
+    } else {
+      openKeyboard();
+    }
+  }
+
   void _sendAndroidSidebarShortcut(String key, {bool control = false}) {
     if (!inputModel.keyboardPerm || inputModel.isViewOnly) return;
     unawaited(bind.sessionInputKey(
@@ -607,7 +626,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
                       onPointerDown: () =>
                           _androidGesturesKey.currentState?.cancelGesture(),
                       onPanel: () => showActions(widget.id),
-                      onKeyboard: canSend ? openKeyboard : null,
+                      onKeyboard: canSend ? _toggleAndroidKeyboard : null,
                       onShowDesktop: canSend && (windows || mac)
                           ? () => _sendAndroidSidebarShortcut(
                               windows ? 'VK_D' : 'VK_F3')
@@ -627,6 +646,23 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
             );
           }),
         ),
+        Obx(() {
+          final ready =
+              ffiModel.pi.isSet.isTrue && ffiModel.waitForFirstImage.isFalse;
+          final canOpen =
+              !keyboardVisible && ffiModel.keyboard && !ffiModel.viewOnly;
+          if (!ready ||
+              _showGestureHelp ||
+              !(_remoteKeyboardVisible || canOpen)) {
+            return const SizedBox.shrink();
+          }
+          return AndroidKeyboardShortcut(
+            keyboardVisible: _remoteKeyboardVisible,
+            onPointerDown: () =>
+                _androidGesturesKey.currentState?.cancelGesture(),
+            onToggle: _toggleAndroidKeyboard,
+          );
+        }),
       ],
     );
   }
@@ -650,8 +686,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
-    final keyboardIsVisible =
-        keyboardVisibilityController.isVisible && _showEdit;
+    final keyboardIsVisible = _remoteKeyboardVisible;
     final showActionButton = !_showBar || keyboardIsVisible || _showGestureHelp;
 
     return _guardBack(
@@ -677,10 +712,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
                   onPressed: () {
                     setState(() {
                       if (keyboardIsVisible) {
-                        _showEdit = false;
-                        gFFI.invokeMethod("enable_soft_keyboard", false);
-                        _mobileFocusNode.unfocus();
-                        _physicalFocusNode.requestFocus();
+                        _hideKeyboard();
                       } else if (_showGestureHelp) {
                         _showGestureHelp = false;
                       } else {
