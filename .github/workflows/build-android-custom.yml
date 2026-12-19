@@ -88,7 +88,18 @@ jobs:
           add-to-path: true
 
       - name: Install Android compile SDK
-        run: sdkmanager 'platforms;android-36'
+        shell: bash
+        run: |
+          SDKMANAGER="${ANDROID_HOME:-$ANDROID_SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$SDKMANAGER" ]; then
+            SDKMANAGER="$(command -v sdkmanager || true)"
+          fi
+          if [ -n "$SDKMANAGER" ]; then
+            yes | "$SDKMANAGER" --licenses >/dev/null || true
+            yes | "$SDKMANAGER" 'platforms;android-36'
+          else
+            echo "sdkmanager not found; letting Gradle resolve Android SDK during build."
+          fi
 
       - name: Set up vcpkg
         uses: lukka/run-vcpkg@b1a0dd252f06b9e25b3c022a9a03bd7a427fb6a2 # v11
