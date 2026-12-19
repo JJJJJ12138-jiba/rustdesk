@@ -1435,6 +1435,10 @@ class InputModel {
         msg: json.encode(modify({'type': type, 'buttons': button.value})));
   }
 
+  /// Release a button owned by the Android canvas even if permissions changed.
+  Future<void> releaseMobileGestureButton(MouseButtons button) =>
+      _sendMouseUnchecked('up', button);
+
   /// Send mouse press event.
   Future<void> sendMouse(String type, MouseButtons button) async {
     if (!keyboardPerm) return;

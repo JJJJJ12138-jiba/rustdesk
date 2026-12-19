@@ -279,7 +279,35 @@ class _GestureHelpState extends State<GestureHelp> {
                     child: Wrap(
                   spacing: space,
                   runSpacing: 2 * space,
-                  children: _touchMode
+                  children: isAndroid && !isWeb
+                      ? [
+                          GestureInfo(
+                              width,
+                              GestureIcons.iconMobileTouch,
+                              translate("One-Finger Tap"),
+                              translate("Left Mouse")),
+                          GestureInfo(
+                              width,
+                              GestureIcons.iconGesturePressHold,
+                              translate("One-Long Tap"),
+                              translate("Mouse Drag")),
+                          GestureInfo(
+                              width,
+                              GestureIcons.iconGestureFTap_,
+                              translate("Two-Finger Tap"),
+                              translate("Right Mouse")),
+                          GestureInfo(
+                              width,
+                              GestureIcons.iconGestureFDragUpDown_,
+                              translate("Two-Finger Move"),
+                              translate("Mouse Wheel")),
+                          GestureInfo(
+                              width,
+                              GestureIcons.iconGesturePinch,
+                              translate("Pinch to Zoom"),
+                              translate("Canvas Zoom")),
+                        ]
+                      : _touchMode
                       ? [
                           GestureInfo(
                               width,
