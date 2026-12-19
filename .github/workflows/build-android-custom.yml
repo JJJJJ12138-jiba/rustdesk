@@ -87,7 +87,7 @@ jobs:
           ndk-version: ${{ env.NDK_VERSION }}
           add-to-path: true
 
-      - name: Install Android compile SDK
+      - name: Accept Android SDK licenses
         shell: bash
         run: |
           SDKMANAGER="${ANDROID_HOME:-$ANDROID_SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager"
@@ -95,10 +95,8 @@ jobs:
             SDKMANAGER="$(command -v sdkmanager || true)"
           fi
           if [ -n "$SDKMANAGER" ]; then
+            set +o pipefail
             yes | "$SDKMANAGER" --licenses >/dev/null || true
-            yes | "$SDKMANAGER" 'platforms;android-36'
-          else
-            echo "sdkmanager not found; letting Gradle resolve Android SDK during build."
           fi
 
       - name: Set up vcpkg
