@@ -89,6 +89,34 @@ class RemotePage extends StatefulWidget {
   State<RemotePage> createState() => _RemotePageState(id);
 }
 
+class AndroidRemoteBackScope extends StatelessWidget {
+  const AndroidRemoteBackScope({
+    super.key,
+    required this.isKeyboardVisible,
+    required this.onCloseRequested,
+    required this.child,
+  });
+
+  final bool Function() isKeyboardVisible;
+  final VoidCallback onCloseRequested;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => PopScope<Object?>(
+        canPop: false,
+        onPopInvokedWithResult: (didPop, _) {
+          if (didPop) return;
+          if (isKeyboardVisible() || View.of(context).viewInsets.bottom > 0) {
+            unawaited(
+                SystemChannels.textInput.invokeMethod<void>('TextInput.hide'));
+            return;
+          }
+          onCloseRequested();
+        },
+        child: child,
+      );
+}
+
 class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
   Timer? _timer;
   bool _showBar = !isWebDesktop;
@@ -99,6 +127,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
   final _androidTouchKey = GlobalKey<AndroidRemoteGesturesState>();
   final _androidMouseKey = GlobalKey<AndroidRemoteGesturesState>();
   Timer? _iosKeyboardWorkaroundTimer;
+  Timer? _androidImmersiveRetry;
 
   final _blockableOverlayState = BlockableOverlayState();
 
@@ -113,6 +142,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
 
   InputModel get inputModel => gFFI.inputModel;
   SessionID get sessionId => gFFI.sessionId;
+  bool get _isNativeAndroid => isAndroid && !isWeb;
 
   final TextEditingController _textController =
       TextEditingController(text: initText);
@@ -135,7 +165,12 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
       forceRelay: widget.forceRelay,
     );
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      SystemChrome.setEnabledSystemUIMode(SystemUiMode.manual, overlays: []);
+      if (!mounted) return;
+      if (_isNativeAndroid) {
+        _applyAndroidImmersive();
+      } else {
+        SystemChrome.setEnabledSystemUIMode(SystemUiMode.manual, overlays: []);
+      }
       gFFI.dialogManager
           .showLoading(translate('Connecting...'), onCancel: closeConnection);
     });
@@ -192,6 +227,12 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
   Future<void> dispose() async {
     HardwareKeyboard.instance.removeHandler(_handleLocalKeyEvent);
     WidgetsBinding.instance.removeObserver(this);
+    if (_isNativeAndroid) {
+      _androidImmersiveRetry?.cancel();
+      _timer?.cancel();
+      unawaited(SystemChrome.setEnabledSystemUIMode(SystemUiMode.manual,
+          overlays: SystemUiOverlay.values));
+    }
     // Close the session up-front. `gFFI.close()` below only calls `sessionClose`
     // after several awaits (canvas save, image update, the `enable_soft_keyboard`
     // platform call), so if the app is backgrounded while this page is disposing,
@@ -216,8 +257,10 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
     _timer?.cancel();
     _iosKeyboardWorkaroundTimer?.cancel();
     gFFI.dialogManager.dismissAll();
-    await SystemChrome.setEnabledSystemUIMode(SystemUiMode.manual,
-        overlays: SystemUiOverlay.values);
+    if (!_isNativeAndroid) {
+      await SystemChrome.setEnabledSystemUIMode(SystemUiMode.manual,
+          overlays: SystemUiOverlay.values);
+    }
     WakelockManager.disable(_uniqueKey);
     await keyboardSubscription.cancel();
     removeSharedStates(widget.id);
@@ -230,8 +273,14 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
+      _applyAndroidImmersive();
       trySyncClipboard();
     }
+  }
+
+  void _applyAndroidImmersive() {
+    if (!mounted || !_isNativeAndroid) return;
+    unawaited(SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky));
   }
 
   // For client side
@@ -288,8 +337,20 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
       );
 
   void onSoftKeyboardChanged(bool visible) {
+    if (!mounted) return;
+    if (_isNativeAndroid) {
+      _androidImmersiveRetry?.cancel();
+      _applyAndroidImmersive();
+      if (!visible) {
+        // Android can block system UI changes for one second after IME dismissal.
+        _androidImmersiveRetry =
+            Timer(const Duration(milliseconds: 1100), _applyAndroidImmersive);
+      }
+    }
     if (!visible) {
-      SystemChrome.setEnabledSystemUIMode(SystemUiMode.manual, overlays: []);
+      if (!_isNativeAndroid) {
+        SystemChrome.setEnabledSystemUIMode(SystemUiMode.manual, overlays: []);
+      }
       // [pi.version.isNotEmpty] -> check ready or not, avoid login without soft-keyboard
       if (gFFI.chatModel.chatWindowOverlayEntry == null &&
           gFFI.ffiModel.pi.version.isNotEmpty) {
@@ -315,8 +376,10 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
       _iosKeyboardWorkaroundTimer = null;
       _timer?.cancel();
       _timer = Timer(kMobileDelaySoftKeyboardFocus, () {
-        SystemChrome.setEnabledSystemUIMode(SystemUiMode.manual,
-            overlays: SystemUiOverlay.values);
+        if (!_isNativeAndroid) {
+          SystemChrome.setEnabledSystemUIMode(SystemUiMode.manual,
+              overlays: SystemUiOverlay.values);
+        }
         _mobileFocusNode.requestFocus();
       });
     }
@@ -479,8 +542,10 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
       setState(() => _showEdit = true);
       _timer?.cancel();
       _timer = Timer(kMobileDelaySoftKeyboardFocus, () {
-        SystemChrome.setEnabledSystemUIMode(SystemUiMode.manual,
-            overlays: SystemUiOverlay.values);
+        if (!_isNativeAndroid) {
+          SystemChrome.setEnabledSystemUIMode(SystemUiMode.manual,
+              overlays: SystemUiOverlay.values);
+        }
         _mobileFocusNode.requestFocus();
       });
     });
@@ -566,21 +631,37 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
     );
   }
 
+  Widget _guardBack({required Widget child}) {
+    if (_isNativeAndroid) {
+      return AndroidRemoteBackScope(
+        isKeyboardVisible: () => keyboardVisibilityController.isVisible,
+        onCloseRequested: () => clientClose(sessionId, gFFI),
+        child: child,
+      );
+    }
+    return WillPopScope(
+      onWillPop: () async {
+        clientClose(sessionId, gFFI);
+        return false;
+      },
+      child: child,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final keyboardIsVisible =
         keyboardVisibilityController.isVisible && _showEdit;
     final showActionButton = !_showBar || keyboardIsVisible || _showGestureHelp;
 
-    return WillPopScope(
-      onWillPop: () async {
-        clientClose(sessionId, gFFI);
-        return false;
-      },
+    return _guardBack(
       child: Scaffold(
-          // workaround for https://github.com/rustdesk/rustdesk/issues/3131
+          // Keep the offset from https://github.com/rustdesk/rustdesk/issues/3131
+          // on other platforms. On Android it can overlap the IME.
           floatingActionButtonLocation: keyboardIsVisible
-              ? FABLocation(FloatingActionButtonLocation.endFloat, 0, -35)
+              ? (_isNativeAndroid
+                  ? FloatingActionButtonLocation.endFloat
+                  : FABLocation(FloatingActionButtonLocation.endFloat, 0, -35))
               : null,
           floatingActionButton: !showActionButton
               ? null
@@ -636,6 +717,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
                                 OrientationBuilder(builder: (ctx, orientation) {
                               if (_currentOrientation != orientation) {
                                 Timer(const Duration(milliseconds: 200), () {
+                                  _applyAndroidImmersive();
                                   gFFI.dialogManager
                                       .resetMobileActionsOverlay(ffi: gFFI);
                                   _currentOrientation = orientation;
