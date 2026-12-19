@@ -1,6 +1,7 @@
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_hbb/mobile/widgets/android_remote_gestures.dart';
+import 'package:flutter_hbb/mobile/widgets/android_sidebar.dart';
 import 'package:flutter_hbb/models/input_model.dart';
 import 'package:flutter_hbb/models/model.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -63,15 +64,35 @@ class _Canvas extends Fake implements CanvasModel {
   bool get locked => false;
 
   @override
-  double get scale => 1;
+  double scale = 0.5;
 
   @override
-  void updateScale(double v, Offset focalPoint) => zoom.add(v);
-}
+  double x = 0;
 
-class _Image extends Fake implements ImageModel {
   @override
-  double get minScale => 1;
+  double y = 0;
+
+  @override
+  double androidFitScale(Size viewport) => 0.5;
+
+  @override
+  void resetAndroidView(Size viewport) {
+    scale = androidFitScale(viewport);
+    x = 0;
+    y = 0;
+  }
+
+  @override
+  void updateScale(double v, Offset focalPoint) {
+    zoom.add(v);
+    scale *= v;
+  }
+
+  @override
+  void panX(double dx) => x += dx;
+
+  @override
+  void panY(double dy) => y += dy;
 }
 
 class _FfiModel extends Fake implements FfiModel {
@@ -94,8 +115,6 @@ class _Ffi extends Fake implements FFI {
   final cursorModel = _Cursor();
   @override
   final canvasModel = _Canvas();
-  @override
-  final imageModel = _Image();
   @override
   final _FfiModel ffiModel;
 
@@ -230,5 +249,80 @@ void main() {
     expect(ffi.canvasModel.zoom.first, greaterThan(1.0));
     expect(ffi.inputModel.wheel, isEmpty);
     expect(ffi.inputModel.buttons, isEmpty);
+  });
+
+  testWidgets('pinching near fit recenters and cannot zoom below fit',
+      (tester) async {
+    final ffi = _Ffi(false);
+    final canvas = ffi.canvasModel
+      ..scale = 0.65
+      ..x = 40;
+    await _mount(tester, ffi);
+
+    final first = await tester.startGesture(const Offset(100, 160));
+    final second = await tester.startGesture(const Offset(200, 160));
+    await second.moveBy(const Offset(-20, 0));
+    expect(canvas.scale, closeTo(0.52, 0.001));
+    await second.up();
+    await first.up();
+    expect(canvas.scale, 0.5);
+    expect(Offset(canvas.x, canvas.y), Offset.zero);
+
+    final third = await tester.startGesture(const Offset(100, 160));
+    final fourth = await tester.startGesture(const Offset(200, 160));
+    await fourth.moveBy(const Offset(-30, 0));
+    expect(canvas.scale, 0.5);
+    await fourth.up();
+    await third.up();
+    expect(ffi.inputModel.buttons, isEmpty);
+  });
+
+  testWidgets('sidebar reset ends a drag without sending its tap remotely',
+      (tester) async {
+    final ffi = _Ffi(true);
+    final canvas = ffi.canvasModel
+      ..scale = 1.5
+      ..x = 40;
+    final key = GlobalKey<AndroidRemoteGesturesState>();
+    await tester.pumpWidget(MaterialApp(
+      home: Stack(
+        fit: StackFit.expand,
+        children: [
+          AndroidRemoteGestures(
+              key: key, ffi: ffi, child: const SizedBox.expand()),
+          Align(
+            alignment: Alignment.centerRight,
+            child: AndroidSidebar(
+              visible: true,
+              zoomed: true,
+              onPointerDown: () => key.currentState?.cancelGesture(),
+              onReset: () => key.currentState?.resetView(),
+              onPanel: () {},
+              onKeyboard: null,
+              onShowDesktop: null,
+              onWindows: null,
+            ),
+          ),
+        ],
+      ),
+    ));
+
+    await tester.tap(find.byIcon(Icons.chevron_right));
+    await tester.pump();
+    expect(find.text('Reset'), findsNothing);
+    await tester.tap(find.byIcon(Icons.chevron_left));
+    await tester.pump();
+
+    final drag = await tester.startGesture(const Offset(160, 100));
+    await tester.pump(kLongPressTimeout);
+    await tester.tap(find.text('Reset'));
+    await drag.up();
+    await tester.pump();
+    expect(canvas.scale, 0.5);
+    expect(Offset(canvas.x, canvas.y), Offset.zero);
+    expect(ffi.inputModel.buttons, [
+      ('down', MouseButtons.left),
+      ('up', MouseButtons.left),
+    ]);
   });
 }

@@ -6,6 +6,7 @@ import 'package:flutter_hbb/common/shared_state.dart';
 import 'package:flutter_hbb/common/widgets/toolbar.dart';
 import 'package:flutter_hbb/consts.dart';
 import 'package:flutter_hbb/mobile/widgets/android_remote_gestures.dart';
+import 'package:flutter_hbb/mobile/widgets/android_sidebar.dart';
 import 'package:flutter_hbb/mobile/widgets/floating_mouse.dart';
 import 'package:flutter_hbb/mobile/widgets/floating_mouse_widgets.dart';
 import 'package:flutter_hbb/mobile/widgets/gesture_help.dart';
@@ -95,6 +96,8 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
   String _value = '';
   Orientation? _currentOrientation;
   final _uniqueKey = UniqueKey();
+  final _androidTouchKey = GlobalKey<AndroidRemoteGesturesState>();
+  final _androidMouseKey = GlobalKey<AndroidRemoteGesturesState>();
   Timer? _iosKeyboardWorkaroundTimer;
 
   final _blockableOverlayState = BlockableOverlayState();
@@ -489,6 +492,80 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
           ? getBottomAppBar()
           : Offstage());
 
+  GlobalKey<AndroidRemoteGesturesState> get _androidGesturesKey =>
+      gFFI.ffiModel.touchMode ? _androidTouchKey : _androidMouseKey;
+
+  void _sendAndroidSidebarShortcut(String key, {bool control = false}) {
+    if (!inputModel.keyboardPerm || inputModel.isViewOnly) return;
+    unawaited(bind.sessionInputKey(
+      sessionId: sessionId,
+      name: key,
+      down: false,
+      press: true,
+      alt: false,
+      ctrl: control,
+      shift: false,
+      command: !control,
+    ));
+  }
+
+  Widget _withAndroidSidebar(bool showActionButton, Widget body) {
+    if (!isAndroid || isWeb) return body;
+    final keyboardVisible = keyboardVisibilityController.isVisible ||
+        MediaQuery.viewInsetsOf(context).bottom > 0;
+    final ffiModel = Provider.of<FfiModel>(context);
+    final canvas = gFFI.canvasModel;
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        body,
+        SafeArea(
+          child: LayoutBuilder(builder: (context, constraints) {
+            final viewport = constraints.biggest;
+            return Align(
+              alignment: Alignment.centerRight,
+              child: Padding(
+                padding: EdgeInsets.only(bottom: showActionButton ? 56 : 0),
+                child: Obx(() {
+                  final ready = ffiModel.pi.isSet.isTrue &&
+                      ffiModel.waitForFirstImage.isFalse;
+                  final canSend = ffiModel.keyboard && !ffiModel.viewOnly;
+                  final windows = ffiModel.pi.platform == kPeerPlatformWindows;
+                  final mac = ffiModel.pi.platform == kPeerPlatformMacOS;
+                  return ListenableBuilder(
+                    listenable: canvas,
+                    builder: (context, child) => AndroidSidebar(
+                      visible: ready && !keyboardVisible && !_showGestureHelp,
+                      zoomed: ready &&
+                          canvas.scale >
+                              canvas.androidFitScale(viewport) * 1.001,
+                      onPointerDown: () =>
+                          _androidGesturesKey.currentState?.cancelGesture(),
+                      onPanel: () => showActions(widget.id),
+                      onKeyboard: canSend ? openKeyboard : null,
+                      onShowDesktop: canSend && (windows || mac)
+                          ? () => _sendAndroidSidebarShortcut(
+                              windows ? 'VK_D' : 'VK_F3')
+                          : null,
+                      onReset: () =>
+                          _androidGesturesKey.currentState?.resetView(),
+                      onWindows: canSend && (windows || mac)
+                          ? () => _sendAndroidSidebarShortcut(
+                                windows ? 'VK_TAB' : 'VK_UP',
+                                control: mac,
+                              )
+                          : null,
+                    ),
+                  );
+                }),
+              ),
+            );
+          }),
+        ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final keyboardIsVisible =
@@ -546,7 +623,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
                       : Offstage(),
                 ],
               )),
-          body: Obx(
+          body: _withAndroidSidebar(showActionButton, Obx(
             () => getRawPointerAndKeyBody(Overlay(
               initialEntries: [
                 OverlayEntry(builder: (context) {
@@ -575,7 +652,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
                 })
               ],
             )),
-          )),
+          ))),
     );
   }
 
@@ -712,7 +789,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
     final body = getBodyForMobile();
     if (isAndroid && !isWeb) {
       return AndroidRemoteGestures(
-          key: ValueKey(gFFI.ffiModel.touchMode), ffi: gFFI, child: body);
+          key: _androidGesturesKey, ffi: gFFI, child: body);
     }
     if (inputModel.isPhysicalMouse.value) return body;
     return RawTouchGestureDetectorRegion(child: body, ffi: gFFI);

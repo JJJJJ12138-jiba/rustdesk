@@ -34,16 +34,17 @@ class AndroidRemoteGestures extends StatefulWidget {
   final Widget child;
 
   @override
-  State<AndroidRemoteGestures> createState() => _AndroidRemoteGesturesState();
+  AndroidRemoteGesturesState createState() => AndroidRemoteGesturesState();
 }
 
-class _AndroidRemoteGesturesState extends State<AndroidRemoteGestures>
+class AndroidRemoteGesturesState extends State<AndroidRemoteGestures>
     with WidgetsBindingObserver {
   static const _edgeZone = Rect.fromLTWH(0, 64, 32, 72);
   static const _edgeHold = Duration(milliseconds: 250);
   static const _tapTime = Duration(milliseconds: 300);
   static const _tapSlop = 8.0;
   static const _pixelsPerWheelStep = 16.0;
+  static const _fitSnapRatio = 1.08;
 
   final _fingers = <int, _Finger>{};
   _Gesture _gesture = _Gesture.single;
@@ -53,6 +54,7 @@ class _AndroidRemoteGesturesState extends State<AndroidRemoteGestures>
   MouseButtons? _pressedButton;
   bool _singleMoved = false;
   bool _pairTap = false;
+  bool _pinched = false;
   Duration _pairDownAt = Duration.zero;
   Offset _pairCenter = Offset.zero;
   Offset _lastCenter = Offset.zero;
@@ -110,9 +112,18 @@ class _AndroidRemoteGesturesState extends State<AndroidRemoteGestures>
     _gesture = _Gesture.single;
     _singleMoved = false;
     _pairTap = false;
+    _pinched = false;
     _wheelRemainder = 0;
     _tapGeneration++;
     _releaseButton();
+  }
+
+  void cancelGesture() => setState(_reset);
+
+  void resetView() {
+    cancelGesture();
+    final viewport = context.size;
+    if (viewport != null) _ffi.canvasModel.resetAndroidView(viewport);
   }
 
   void _releaseButton() {
@@ -165,6 +176,7 @@ class _AndroidRemoteGesturesState extends State<AndroidRemoteGestures>
           break;
         }
         _gesture = _Gesture.pair;
+        _pinched = false;
         _pairTap = !_singleMoved;
         final first = _fingers.values.first;
         _pairDownAt = first.downAt;
@@ -249,17 +261,20 @@ class _AndroidRemoteGesturesState extends State<AndroidRemoteGestures>
     final center = (first.position + second.position) / 2;
     final span = math.max(1.0, (first.position - second.position).distance);
     final canvas = _ffi.canvasModel;
+    final viewport = context.size;
+    if (viewport == null || viewport.isEmpty) return;
+    final fit = canvas.androidFitScale(viewport);
+    final pinch =
+        (span - _pairSpan).abs() >= math.max(12.0, _pairSpan * 0.06);
 
     if (_gesture == _Gesture.pair) {
       final travel = center - _pairCenter;
       final firstDelta = first.position - first.start;
       final secondDelta = second.position - second.start;
-      final pinch =
-          (span - _pairSpan).abs() >= math.max(12.0, _pairSpan * 0.06);
       final vertical = travel.dy.abs() >= 12 &&
           travel.dy.abs() > travel.dx.abs() * 1.5 &&
           firstDelta.dy * secondDelta.dy > 0;
-      final zoomed = canvas.scale > _ffi.imageModel.minScale;
+      final zoomed = canvas.scale > fit;
       final horizontalPan = zoomed &&
           travel.dx.abs() >= 12 &&
           travel.dx.abs() >= travel.dy.abs();
@@ -282,8 +297,15 @@ class _AndroidRemoteGesturesState extends State<AndroidRemoteGestures>
         unawaited(_input.scroll(steps));
       }
     } else if (_gesture == _Gesture.canvas && !canvas.locked) {
-      canvas.updateScale(span / _lastSpan, _lastCenter);
-      if (canvas.scale > _ffi.imageModel.minScale) {
+      _pinched = _pinched || pinch;
+      final ratio = span / _lastSpan;
+      final nextScale = canvas.scale * ratio;
+      if (nextScale > fit) {
+        canvas.updateScale(ratio, _lastCenter);
+      }
+      if (nextScale <= fit || canvas.scale <= fit) {
+        canvas.resetAndroidView(viewport);
+      } else {
         canvas.panX(delta.dx);
         canvas.panY(delta.dy);
       }
@@ -319,6 +341,14 @@ class _AndroidRemoteGesturesState extends State<AndroidRemoteGestures>
       _pairTap = _pairTap && quick && event.timeStamp - _pairDownAt <= _tapTime;
       if (_pairTap && _fingers.isEmpty) {
         unawaited(_tap(_pairCenter, MouseButtons.right));
+      }
+    } else if (_gesture == _Gesture.canvas && _pinched) {
+      final canvas = _ffi.canvasModel;
+      final viewport = context.size;
+      if (!canvas.locked &&
+          viewport != null &&
+          canvas.scale <= canvas.androidFitScale(viewport) * _fitSnapRatio) {
+        resetView();
       }
     }
   }

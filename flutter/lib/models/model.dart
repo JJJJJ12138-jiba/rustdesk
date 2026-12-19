@@ -2779,6 +2779,43 @@ class CanvasModel with ChangeNotifier {
     notifyListeners();
   }
 
+  Size get _androidImageSize {
+    final ffi = parent.target;
+    final image = ffi?.imageModel.image;
+    // Match the display scale correction in the mobile ImagePaint.
+    final displays = ffi?.ffiModel.isPeerLinux == true
+        ? ffi?.ffiModel.pi.getCurDisplays()
+        : null;
+    final displayScale =
+        displays != null && displays.isNotEmpty ? displays.first.scale : 1.0;
+    return Size(
+      (image?.width ?? getDisplayWidth()) / displayScale,
+      (image?.height ?? getDisplayHeight()) / displayScale,
+    );
+  }
+
+  double androidFitScale(Size viewport) {
+    final imageSize = _androidImageSize;
+    return min(viewport.width / imageSize.width,
+        viewport.height / imageSize.height);
+  }
+
+  void resetAndroidView(Size viewport) {
+    final fit = androidFitScale(viewport);
+    if (!fit.isFinite || fit <= 0) return;
+    _timerMobileRestoreCanvasOffset?.cancel();
+    _timerMobileFocusCanvasCursor?.cancel();
+    _offsetBeforeMobileSoftKeyboard = null;
+    _scaleBeforeMobileSoftKeyboard = null;
+    isMobileCanvasChanged = true;
+    final imageSize = _androidImageSize;
+    update(
+      (viewport.width - imageSize.width * fit) / 2,
+      (viewport.height - imageSize.height * fit) / 2 - getAdjustY(),
+      fit,
+    );
+  }
+
   clear() {
     _x = 0;
     _y = 0;

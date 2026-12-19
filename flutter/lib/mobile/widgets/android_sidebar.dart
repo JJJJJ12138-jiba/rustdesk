@@ -1,0 +1,130 @@
+import 'package:flutter/material.dart';
+
+class AndroidSidebar extends StatefulWidget {
+  const AndroidSidebar({
+    super.key,
+    required this.visible,
+    required this.zoomed,
+    required this.onPointerDown,
+    required this.onPanel,
+    required this.onKeyboard,
+    required this.onShowDesktop,
+    required this.onReset,
+    required this.onWindows,
+  });
+
+  final bool visible;
+  final bool zoomed;
+  final VoidCallback onPointerDown;
+  final VoidCallback onPanel;
+  final VoidCallback? onKeyboard;
+  final VoidCallback? onShowDesktop;
+  final VoidCallback onReset;
+  final VoidCallback? onWindows;
+
+  @override
+  State<AndroidSidebar> createState() => _AndroidSidebarState();
+}
+
+class _AndroidSidebarState extends State<AndroidSidebar> {
+  bool _expanded = true;
+
+  @override
+  Widget build(BuildContext context) {
+    if (!widget.visible) return const SizedBox.shrink();
+    final chinese = Localizations.localeOf(context).languageCode == 'zh';
+    final toggleLabel = _expanded
+        ? (chinese ? '收起侧栏' : 'Collapse sidebar')
+        : (chinese ? '展开侧栏' : 'Expand sidebar');
+    final toggle = Tooltip(
+      message: toggleLabel,
+      child: InkWell(
+        onTap: () => setState(() => _expanded = !_expanded),
+        child: SizedBox(
+          width: _expanded ? 60 : 30,
+          height: 44,
+          child: Icon(
+            _expanded ? Icons.chevron_right : Icons.chevron_left,
+            color: Colors.white70,
+            size: 20,
+          ),
+        ),
+      ),
+    );
+    return Listener(
+      behavior: HitTestBehavior.opaque,
+      onPointerDown: (_) => widget.onPointerDown(),
+      child: Material(
+        color: const Color(0xDB17202A),
+        borderRadius: const BorderRadius.horizontal(left: Radius.circular(12)),
+        clipBehavior: Clip.antiAlias,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            toggle,
+            if (_expanded)
+              Flexible(
+                child: SingleChildScrollView(
+                  child: Column(
+                    children: [
+                      _button(Icons.tune, chinese ? '面板' : 'Panel',
+                          widget.onPanel),
+                      _button(Icons.keyboard_outlined,
+                          chinese ? '键盘' : 'Keyboard', widget.onKeyboard),
+                      _button(Icons.desktop_windows_outlined,
+                          chinese ? '显示桌面' : 'Desktop', widget.onShowDesktop,
+                          tooltip: chinese ? '显示桌面' : 'Show desktop'),
+                      _button(Icons.fit_screen, chinese ? '复位' : 'Reset',
+                          widget.onReset,
+                          tooltip: chinese ? '复位' : 'Reset view',
+                          highlighted: widget.zoomed),
+                      _button(Icons.view_carousel_outlined,
+                          chinese ? '窗口' : 'Windows', widget.onWindows,
+                          tooltip: chinese ? '窗口' : 'All windows'),
+                    ],
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _button(IconData icon, String label, VoidCallback? onTap,
+      {String? tooltip, bool highlighted = false}) {
+    final color = highlighted
+        ? const Color(0xFF9DCCFF)
+        : onTap == null
+            ? Colors.white38
+            : Colors.white;
+    return Tooltip(
+      message: tooltip ?? label,
+      child: Ink(
+        color: highlighted ? const Color(0x263E94FF) : null,
+        child: InkWell(
+          onTap: onTap,
+          child: SizedBox(
+            width: 60,
+            height: 44,
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(icon, size: 19, color: color),
+                const SizedBox(height: 2),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 3),
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(label,
+                        style: TextStyle(fontSize: 10, color: color)),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
