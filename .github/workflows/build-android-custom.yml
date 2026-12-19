@@ -52,13 +52,53 @@ jobs:
           targets: aarch64-linux-android
           components: rustfmt
 
+      - name: Cache Gradle and pub downloads
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/wrapper/dists
+            ~/.pub-cache
+          key: >-
+            android-deps-v1-${{ runner.os }}-${{ env.ANDROID_FLUTTER_VERSION }}-${{
+            hashFiles('flutter/pubspec.lock', 'flutter/android/build.gradle', 'flutter/android/app/build.gradle',
+            'flutter/android/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: android-deps-v1-${{ runner.os }}-${{ env.ANDROID_FLUTTER_VERSION }}-
+
+      - name: Identify native source trees
+        id: native-sources
+        run: |
+          # Git trees also track file paths, modes and pinned submodule revisions.
+          src_tree=$(git rev-parse HEAD:src)
+          libs_tree=$(git rev-parse HEAD:libs)
+          echo "trees=$src_tree-$libs_tree" >> "$GITHUB_OUTPUT"
+
+      - name: Cache native Flutter bridge outputs
+        id: bridge-cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            src/bridge_generated.rs
+            src/bridge_generated.io.rs
+            flutter/lib/generated_bridge.dart
+            flutter/lib/generated_bridge.freezed.dart
+            flutter/macos/Runner/bridge_generated.h
+          key: >-
+            android-bridge-v1-${{ runner.os }}-${{ env.BRIDGE_FLUTTER_VERSION }}-${{
+            env.FLUTTER_RUST_BRIDGE_VERSION }}-${{ env.CARGO_EXPAND_VERSION }}-${{ env.RUST_VERSION }}-${{
+            steps.native-sources.outputs.trees }}-${{ hashFiles('src/flutter_ffi.rs', 'Cargo.toml', 'Cargo.lock',
+            '.cargo/config.toml', 'build.rs', 'flutter/pubspec.yaml', 'flutter/pubspec.lock',
+            '.github/patches/flutter_3.22_bridge_pubspec.lock.diff', '.github/workflows/build-android-custom.yml') }}
+
       - name: Install Flutter for bridge generation
+        if: ${{ steps.bridge-cache.outputs.cache-hit != 'true' }}
         uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
         with:
           channel: stable
           flutter-version: ${{ env.BRIDGE_FLUTTER_VERSION }}
 
       - name: Generate the native Flutter bridge
+        if: ${{ steps.bridge-cache.outputs.cache-hit != 'true' }}
         run: |
           cargo install cargo-expand --version "$CARGO_EXPAND_VERSION" --locked
           cargo install flutter_rust_bridge_codegen --version "$FLUTTER_RUST_BRIDGE_VERSION" --features uuid --locked
@@ -67,6 +107,23 @@ jobs:
           (cd flutter && flutter pub get --enforce-lockfile)
           "$HOME/.cargo/bin/flutter_rust_bridge_codegen" --rust-input ./src/flutter_ffi.rs --dart-output ./flutter/lib/generated_bridge.dart --c-output ./flutter/macos/Runner/bridge_generated.h
           git restore -- flutter/pubspec.yaml flutter/pubspec.lock
+
+      - name: Cache ARM64 native libraries
+        id: arm64-cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            flutter/android/app/src/main/jniLibs/arm64-v8a/librustdesk.so
+            flutter/android/app/src/main/jniLibs/arm64-v8a/libc++_shared.so
+          # This lookup runs after either restoring or generating the bridge.
+          key: >-
+            android-arm64-v1-${{ runner.os }}-${{ env.NDK_VERSION }}-${{ env.RUST_VERSION }}-${{
+            env.CARGO_NDK_VERSION }}-${{ env.VCPKG_COMMIT_ID }}-${{ env.FLUTTER_RUST_BRIDGE_VERSION }}-${{
+            steps.native-sources.outputs.trees }}-${{ hashFiles('Cargo.toml', 'Cargo.lock', 'build.rs',
+            '.cargo/config.toml', 'vcpkg.json', 'res/vcpkg/**', 'res/vcpkg-triplets/**',
+            'flutter/build_android_deps.sh', 'flutter/ndk_arm64.sh', 'flutter/lib/generated_bridge.dart',
+            'flutter/lib/generated_bridge.freezed.dart', 'flutter/macos/Runner/bridge_generated.h',
+            'src/bridge_generated.rs', 'src/bridge_generated.io.rs', '.github/workflows/build-android-custom.yml') }}
 
       - name: Install Flutter for Android
         uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
@@ -100,6 +157,7 @@ jobs:
           fi
 
       - name: Set up vcpkg
+        if: ${{ steps.arm64-cache.outputs.cache-hit != 'true' }}
         uses: lukka/run-vcpkg@b1a0dd252f06b9e25b3c022a9a03bd7a427fb6a2 # v11
         with:
           vcpkgDirectory: /opt/artifacts/vcpkg
@@ -107,6 +165,7 @@ jobs:
           doNotCache: true
 
       - name: Build ARM64 native libraries
+        if: ${{ steps.arm64-cache.outputs.cache-hit != 'true' }}
         env:
           ANDROID_NDK_HOME: ${{ steps.setup-ndk.outputs.ndk-path }}
           ANDROID_NDK_ROOT: ${{ steps.setup-ndk.outputs.ndk-path }}
