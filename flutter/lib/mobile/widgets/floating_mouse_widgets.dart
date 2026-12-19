@@ -68,6 +68,10 @@ class _FloatingMouseWidgetsState extends State<FloatingMouseWidgets> {
 
   void _onVirtualMouseModeChanged() {
     if (mounted) {
+      if (isAndroid && !isWeb && !_virtualMouseMode.showVirtualMouse) {
+        _cursorModel.blockEvents = false;
+        isSpecialHoldDragActive = false;
+      }
       setState(() {});
     }
   }
@@ -413,7 +417,12 @@ class _FloatingLeftRightButtonState extends State<FloatingLeftRightButton> {
     _activePress = null;
     if (_remoteButtonDown) {
       _remoteButtonDown = false;
-      _inputModel.tapUp(_isLeft ? MouseButtons.left : MouseButtons.right);
+      final button = _isLeft ? MouseButtons.left : MouseButtons.right;
+      if (isAndroid && !isWeb) {
+        unawaited(_inputModel.releaseMobileGestureButton(button));
+      } else {
+        _inputModel.tapUp(button);
+      }
     }
     if (_lastBlockedRect != null) {
       _cursorModel.removeBlockedRect(_lastBlockedRect!);
@@ -549,7 +558,7 @@ class _FloatingLeftRightButtonState extends State<FloatingLeftRightButton> {
   }
 
   void _onBodyPointerMoveUpdate(PointerMoveEvent event) {
-    _cursorModel.blockEvents = true;
+    if (!isAndroid || isWeb) _cursorModel.blockEvents = true;
     // If move, it's a drag, not a tap.
     _isDragging = true;
     // Cancel the timer to prevent it from being recognized as a tap/hold.
@@ -837,7 +846,7 @@ class _VirtualJoystickState extends State<VirtualJoystick> {
           setState(() {
             _isPressed = true;
           });
-          widget.cursorModel.blockEvents = true;
+          if (!isAndroid || isWeb) widget.cursorModel.blockEvents = true;
           _updateOffset(details.localPosition);
 
           // 1. Send a single, small pan event immediately for responsiveness.

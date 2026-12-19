@@ -710,10 +710,11 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
 
   Widget getTouchBody() {
     final body = getBodyForMobile();
-    if (inputModel.isPhysicalMouse.value) return body;
     if (isAndroid && !isWeb) {
-      return AndroidRemoteGestures(ffi: gFFI, child: body);
+      return AndroidRemoteGestures(
+          key: ValueKey(gFFI.ffiModel.touchMode), ffi: gFFI, child: body);
     }
+    if (inputModel.isPhysicalMouse.value) return body;
     return RawTouchGestureDetectorRegion(child: body, ffi: gFFI);
   }
 
@@ -979,6 +980,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
               touchMode: gFFI.ffiModel.touchMode,
               onTouchModeChange: (t) {
                 gFFI.ffiModel.toggleTouchMode();
+                if (isAndroid && !isWeb) inputModel.resetModifiers();
                 final v = gFFI.ffiModel.touchMode ? 'Y' : 'N';
                 bind.mainSetLocalOption(key: kOptionTouchMode, value: v);
               },
@@ -1027,6 +1029,7 @@ class _KeyHelpToolsState extends State<KeyHelpTools> {
   var _pin = false;
   final _keyboardVisibilityController = KeyboardVisibilityController();
   final _key = GlobalKey();
+  bool _pasteInProgress = false;
 
   InputModel get inputModel => gFFI.inputModel;
 
@@ -1065,8 +1068,80 @@ class _KeyHelpToolsState extends State<KeyHelpTools> {
     }
   }
 
+  Future<void> _pasteOnAndroid(bool isMac) async {
+    if (_pasteInProgress || !inputModel.keyboardInputAllowed) return;
+    _pasteInProgress = true;
+    try {
+      final ffi = gFFI;
+      final syncEnabled = ffi.ffiModel.permissions['clipboard'] != false &&
+          !ffi.ffiModel.viewOnly &&
+          !bind.sessionGetToggleOptionSync(
+              sessionId: ffi.sessionId, arg: 'disable-clipboard');
+      if (syncEnabled) {
+        try {
+          if (await ffi.invokeMethod('try_sync_clipboard')) {
+            // Android queues the update for the Rust clipboard poll (333 ms).
+            await Future<void>.delayed(const Duration(milliseconds: 350));
+          }
+        } on PlatformException catch (error) {
+          debugPrint('Could not sync the Android clipboard: ${error.code}');
+        }
+      }
+      if (mounted &&
+          identical(gFFI, ffi) &&
+          WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed &&
+          inputModel.keyboardInputAllowed) {
+        sendPrompt(isMac, 'VK_V');
+      }
+    } finally {
+      _pasteInProgress = false;
+    }
+  }
+
+  Widget _buildAndroidToolbar() {
+    if (!widget.keyboardIsVisible) {
+      gFFI.cursorModel.keyHelpToolsVisibilityChanged(null, false);
+      return const Offstage();
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && widget.keyboardIsVisible) _updateRect();
+    });
+    final isMac = gFFI.ffiModel.pi.platform == kPeerPlatformMacOS;
+    final modifier = isMac ? 'Cmd' : 'Ctrl';
+    final style = TextButton.styleFrom(
+      foregroundColor: Colors.white,
+      minimumSize: const Size(0, 32),
+      padding: const EdgeInsets.symmetric(horizontal: 10),
+      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      textStyle: const TextStyle(fontSize: 12),
+    );
+    return Material(
+      key: _key,
+      color: Colors.black54,
+      borderRadius: const BorderRadius.only(bottomRight: Radius.circular(8)),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          TextButton(
+            style: style,
+            onPressed: () {
+              if (inputModel.keyboardInputAllowed) sendPrompt(isMac, 'VK_C');
+            },
+            child: Text('$modifier+C'),
+          ),
+          TextButton(
+            style: style,
+            onPressed: () => _pasteOnAndroid(isMac),
+            child: Text('$modifier+V'),
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    if (isAndroid && !isWeb) return _buildAndroidToolbar();
     final keyboard = HardwareKeyboard.instance;
     // Keep touch selections visible without physical modifiers opening the bar.
     final hasTouchModifier = (inputModel.ctrl && !keyboard.isControlPressed) ||

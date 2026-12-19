@@ -217,6 +217,7 @@ class _FloatingMouseState extends State<FloatingMouse> {
         if (mounted && _isExpanded) {
           final minMouseScale = (_baseMouseScale * 0.3);
           setState(() {
+            if (isAndroid && !isWeb && _isScrolling) _clearAndroidScroll();
             _mouseScale = minMouseScale;
             _isExpanded = false;
             _position += _expandOffset;
@@ -256,9 +257,23 @@ class _FloatingMouseState extends State<FloatingMouse> {
         if (_virtualMouseMode.showVirtualMouse) {
           _isExpanded = true;
           _resetCollapseTimer();
+        } else if (isAndroid && !isWeb) {
+          _collapseTimer?.cancel();
+          _clearAndroidScroll();
+          final rect = _lastBlockedRect;
+          if (rect != null) _cursorModel.removeBlockedRect(rect);
+          _lastBlockedRect = null;
         }
       });
     }
+  }
+
+  void _clearAndroidScroll() {
+    _canvasScrollState.tryCancel();
+    _isScrolling = false;
+    _scrollCenter = null;
+    _lastSnappedAngle = null;
+    _cursorModel.blockEvents = false;
   }
 
   @override
@@ -540,7 +555,8 @@ class _FloatingMouseState extends State<FloatingMouse> {
 
       setState(() {
         _isScrolling = true;
-        _cursorModel.blockEvents = true;
+        // Android's floating controls already take their own pointer hits.
+        if (!isAndroid || isWeb) _cursorModel.blockEvents = true;
         _scrollCenter = center;
         _snappedPointerAngle = _lastSnappedAngle!;
       });
@@ -636,11 +652,14 @@ class _FloatingMouseState extends State<FloatingMouse> {
                       customPaintBox.localToGlobal(Offset.zero);
                   final Offset localCenter =
                       _scrollCenter! - customPaintTopLeft;
-                  return CustomPaint(
-                    painter: DottedCirclePainter(
-                      center: localCenter,
-                      pointerAngle: _snappedPointerAngle,
-                      scale: _mouseScale,
+                  return IgnorePointer(
+                    ignoring: isAndroid && !isWeb,
+                    child: CustomPaint(
+                      painter: DottedCirclePainter(
+                        center: localCenter,
+                        pointerAngle: _snappedPointerAngle,
+                        scale: _mouseScale,
+                      ),
                     ),
                   );
                 },
@@ -791,6 +810,25 @@ class _MouseBodyState extends State<MouseBody> {
   bool _rightDown = false;
   bool _midDown = false;
   bool _dragDown = false;
+
+  @override
+  void dispose() {
+    if (isAndroid && !isWeb) {
+      final input = widget.inputModel;
+      if (input != null) {
+        if (_leftDown) {
+          unawaited(input.releaseMobileGestureButton(MouseButtons.left));
+        }
+        if (_rightDown) {
+          unawaited(input.releaseMobileGestureButton(MouseButtons.right));
+        }
+        if (_midDown) {
+          unawaited(input.releaseMobileGestureButton(MouseButtons.wheel));
+        }
+      }
+    }
+    super.dispose();
+  }
 
   Widget _buildScrollUpDown(GlobalKey key, IconData iconData, double s) {
     return Container(

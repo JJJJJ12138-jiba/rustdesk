@@ -11,6 +11,9 @@ class _Input extends Fake implements InputModel {
   final wheel = <int>[];
 
   @override
+  bool ctrl = false;
+
+  @override
   bool get keyboardPerm => true;
 
   @override
@@ -29,6 +32,9 @@ class _Input extends Fake implements InputModel {
 
   @override
   Future<void> scroll(int y) async => wheel.add(y);
+
+  @override
+  void resetModifiers() => ctrl = false;
 }
 
 class _Cursor extends Fake implements CursorModel {
@@ -71,6 +77,12 @@ class _Image extends Fake implements ImageModel {
 class _FfiModel extends Fake implements FfiModel {
   @override
   final bool touchMode;
+
+  @override
+  bool get isPeerAndroid => false;
+
+  @override
+  late final virtualMouseMode = VirtualMouseMode(this);
 
   _FfiModel(this.touchMode);
 }
@@ -144,23 +156,44 @@ void main() {
     const edgePoint = Offset(16, 100);
     await tester.tapAt(edgePoint);
     await tester.pump();
-    expect(ffi.inputModel.buttons, [
-      ('down', MouseButtons.left),
-      ('up', MouseButtons.left),
-    ]);
+    expect(ffi.inputModel.buttons, isEmpty);
 
-    ffi.inputModel.buttons.clear();
     final edge = await tester.startGesture(edgePoint);
     await tester.pump(const Duration(milliseconds: 250));
     final drag = await tester.startGesture(const Offset(160, 100));
     await tester.pump(kLongPressTimeout);
     await edge.cancel();
-    await drag.up();
     expect(ffi.inputModel.buttons, [
       ('down', MouseButtons.right),
       ('up', MouseButtons.right),
     ]);
     await tester.tapAt(const Offset(160, 100));
+    await drag.up();
+    await tester.pump();
+    expect(ffi.inputModel.buttons.skip(2), [
+      ('down', MouseButtons.left),
+      ('up', MouseButtons.left),
+    ]);
+  });
+
+  testWidgets('hiding the virtual mouse releases a drag and restores canvas taps',
+      (tester) async {
+    final ffi = _Ffi(true);
+    ffi.ffiModel.virtualMouseMode.setShowVirtualMouse(true);
+    await _mount(tester, ffi);
+    final drag = await tester.startGesture(const Offset(160, 100));
+    await tester.pump(kLongPressTimeout);
+    ffi.inputModel.ctrl = true;
+    ffi.ffiModel.virtualMouseMode.setShowVirtualMouse(false);
+    await tester.pump();
+    expect(ffi.inputModel.ctrl, isFalse);
+    expect(ffi.inputModel.buttons, [
+      ('down', MouseButtons.left),
+      ('up', MouseButtons.left),
+    ]);
+
+    await tester.tapAt(const Offset(200, 100));
+    await drag.up();
     await tester.pump();
     expect(ffi.inputModel.buttons.skip(2), [
       ('down', MouseButtons.left),
@@ -179,9 +212,12 @@ void main() {
     final second = await tester.startGesture(right);
     await first.moveBy(const Offset(0, 20));
     await second.moveBy(const Offset(0, 20));
+    expect(ffi.inputModel.wheel, [1]);
+    await first.moveBy(const Offset(0, 12));
+    await second.moveBy(const Offset(0, 12));
     await first.up();
     await second.up();
-    expect(ffi.inputModel.wheel, isNotEmpty);
+    expect(ffi.inputModel.wheel, [1, 1]);
     expect(ffi.canvasModel.zoom, isEmpty);
 
     ffi.inputModel.wheel.clear();

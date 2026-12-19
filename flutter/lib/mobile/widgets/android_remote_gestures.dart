@@ -43,11 +43,13 @@ class _AndroidRemoteGesturesState extends State<AndroidRemoteGestures>
   static const _edgeHold = Duration(milliseconds: 250);
   static const _tapTime = Duration(milliseconds: 300);
   static const _tapSlop = 8.0;
+  static const _pixelsPerWheelStep = 16.0;
 
   final _fingers = <int, _Finger>{};
   _Gesture _gesture = _Gesture.single;
   Timer? _hold;
   int? _edgePointer;
+  bool _edgeActive = false;
   MouseButtons? _pressedButton;
   bool _singleMoved = false;
   bool _pairTap = false;
@@ -58,6 +60,8 @@ class _AndroidRemoteGesturesState extends State<AndroidRemoteGestures>
   double _lastSpan = 1;
   double _wheelRemainder = 0;
   int _tapGeneration = 0;
+  late final VirtualMouseMode _virtualMouseMode;
+  late bool _showVirtualMouse;
 
   FFI get _ffi => widget.ffi;
   InputModel get _input => _ffi.inputModel;
@@ -68,6 +72,17 @@ class _AndroidRemoteGesturesState extends State<AndroidRemoteGestures>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _virtualMouseMode = _ffi.ffiModel.virtualMouseMode;
+    _showVirtualMouse = _virtualMouseMode.showVirtualMouse;
+    _virtualMouseMode.addListener(_onVirtualMouseModeChanged);
+  }
+
+  void _onVirtualMouseModeChanged() {
+    final show = _virtualMouseMode.showVirtualMouse;
+    if (_showVirtualMouse == show) return;
+    _showVirtualMouse = show;
+    setState(_reset);
+    _input.resetModifiers();
   }
 
   @override
@@ -81,14 +96,21 @@ class _AndroidRemoteGesturesState extends State<AndroidRemoteGestures>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _virtualMouseMode.removeListener(_onVirtualMouseModeChanged);
     _reset();
     super.dispose();
   }
 
   void _reset() {
     _hold?.cancel();
+    _hold = null;
     _fingers.clear();
     _edgePointer = null;
+    _edgeActive = false;
+    _gesture = _Gesture.single;
+    _singleMoved = false;
+    _pairTap = false;
+    _wheelRemainder = 0;
     _tapGeneration++;
     _releaseButton();
   }
@@ -100,7 +122,7 @@ class _AndroidRemoteGesturesState extends State<AndroidRemoteGestures>
   }
 
   MouseButtons get _primaryButton =>
-      _edgePointer == null ? MouseButtons.left : MouseButtons.right;
+      _edgeActive ? MouseButtons.right : MouseButtons.left;
 
   void _onDown(PointerDownEvent event) {
     if (event.kind != PointerDeviceKind.touch &&
@@ -110,6 +132,17 @@ class _AndroidRemoteGesturesState extends State<AndroidRemoteGestures>
     }
     final point = event.localPosition;
     if (_ffi.cursorModel.shouldBlock(point.dx, point.dy)) return;
+    if (event.kind == PointerDeviceKind.touch && _edgeZone.contains(point)) {
+      if (_edgePointer != null || !_canSend) return;
+      _reset();
+      _input.resetModifiers();
+      _edgePointer = event.pointer;
+      _hold = Timer(_edgeHold, () {
+        if (_canSend) setState(() => _edgeActive = true);
+      });
+      return;
+    }
+    if (_edgePointer != null && !_edgeActive) return;
 
     final finger = _Finger(event);
     _fingers[event.pointer] = finger;
@@ -118,19 +151,10 @@ class _AndroidRemoteGesturesState extends State<AndroidRemoteGestures>
       case 1:
         _gesture = _Gesture.single;
         _singleMoved = false;
-        final edgeCandidate = _edgePointer == null &&
-            event.kind == PointerDeviceKind.touch &&
-            _edgeZone.contains(point) &&
-            _canSend;
-        _hold = Timer(edgeCandidate ? _edgeHold : kLongPressTimeout, () {
+        _hold = Timer(kLongPressTimeout, () {
           if (!_canSend || isSpecialHoldDragActive) return;
-          if (edgeCandidate) {
-            _fingers.remove(event.pointer);
-            setState(() => _edgePointer = event.pointer);
-          } else {
-            _singleMoved = true;
-            unawaited(_startDrag(event.pointer, finger));
-          }
+          _singleMoved = true;
+          unawaited(_startDrag(event.pointer, finger));
         });
         break;
       case 2:
@@ -188,6 +212,11 @@ class _AndroidRemoteGesturesState extends State<AndroidRemoteGestures>
   }
 
   void _onMove(PointerMoveEvent event) {
+    if (event.pointer == _edgePointer && !_edgeActive &&
+        !_edgeZone.contains(event.localPosition)) {
+      _reset();
+      return;
+    }
     final finger = _fingers[event.pointer];
     if (finger == null) return;
     finger.position = event.localPosition;
@@ -246,7 +275,7 @@ class _AndroidRemoteGesturesState extends State<AndroidRemoteGestures>
 
     final delta = center - _lastCenter;
     if (_gesture == _Gesture.scroll && _canSend) {
-      _wheelRemainder += delta.dy / 4;
+      _wheelRemainder += delta.dy / _pixelsPerWheelStep;
       final steps = _wheelRemainder.truncate();
       if (steps != 0) {
         _wheelRemainder -= steps;
@@ -265,11 +294,7 @@ class _AndroidRemoteGesturesState extends State<AndroidRemoteGestures>
 
   void _onEnd(PointerEvent event, {required bool cancelled}) {
     if (event.pointer == _edgePointer) {
-      setState(() => _edgePointer = null);
-      _tapGeneration++;
-      _hold?.cancel();
-      _gesture = _Gesture.ignored;
-      _releaseButton();
+      setState(_reset);
       return;
     }
 
@@ -278,10 +303,7 @@ class _AndroidRemoteGesturesState extends State<AndroidRemoteGestures>
     _hold?.cancel();
 
     if (cancelled) {
-      if (_edgePointer != null) setState(() => _edgePointer = null);
-      _tapGeneration++;
-      _gesture = _Gesture.ignored;
-      _releaseButton();
+      setState(_reset);
       return;
     }
     final point = event.localPosition;
@@ -303,7 +325,7 @@ class _AndroidRemoteGesturesState extends State<AndroidRemoteGestures>
 
   @override
   Widget build(BuildContext context) {
-    final active = _edgePointer != null;
+    final active = _edgeActive;
     return Listener(
       behavior: HitTestBehavior.opaque,
       onPointerDown: _onDown,
