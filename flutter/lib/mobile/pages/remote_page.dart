@@ -132,7 +132,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
   final _androidTouchKey = GlobalKey<AndroidRemoteGesturesState>();
   final _androidMouseKey = GlobalKey<AndroidRemoteGesturesState>();
   final _androidScaleBaselines = <int, Size>{};
-  bool _androidKeysVisible = true;
+  bool _androidKeysVisible = false;
   late final _androidCursorSpeed = readAndroidCursorSpeed(
           bind.mainGetLocalOption(key: androidCursorSpeedOption))
       .obs;
@@ -936,6 +936,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
     return RawPointerMouseRegion(
       cursor: ffiModel.keyboard ? SystemMouseCursors.none : MouseCursor.defer,
       inputModel: inputModel,
+      ignoreSynthesizedMouseMotion: _isNativeAndroid,
       // Disable RawKeyFocusScope before the connecting is established.
       // The "Delete" key on the soft keyboard may be grabbed when inputting the password dialog.
       child: gFFI.ffiModel.pi.isSet.isTrue

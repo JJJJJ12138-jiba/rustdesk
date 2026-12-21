@@ -596,6 +596,7 @@ class RawPointerMouseRegion extends StatelessWidget {
   final InputModel inputModel;
   final Widget child;
   final MouseCursor? cursor;
+  final bool ignoreSynthesizedMouseMotion;
   final PointerEnterEventListener? onEnter;
   final PointerExitEventListener? onExit;
   final PointerDownEventListener? onPointerDown;
@@ -605,6 +606,7 @@ class RawPointerMouseRegion extends StatelessWidget {
     this.onEnter,
     this.onExit,
     this.cursor,
+    this.ignoreSynthesizedMouseMotion = false,
     this.onPointerDown,
     this.onPointerUp,
     required this.inputModel,
@@ -614,7 +616,12 @@ class RawPointerMouseRegion extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Listener(
-      onPointerHover: inputModel.onPointHoverImage,
+      // Flutter can synthesize pointer motion before a wheel signal.
+      onPointerHover: (event) {
+        if (!ignoreSynthesizedMouseMotion || !event.synthesized) {
+          inputModel.onPointHoverImage(event);
+        }
+      },
       onPointerDown: (evt) {
         onPointerDown?.call(evt);
         inputModel.onPointDownImage(evt);
@@ -623,7 +630,11 @@ class RawPointerMouseRegion extends StatelessWidget {
         onPointerUp?.call(evt);
         inputModel.onPointUpImage(evt);
       },
-      onPointerMove: inputModel.onPointMoveImage,
+      onPointerMove: (event) {
+        if (!ignoreSynthesizedMouseMotion || !event.synthesized) {
+          inputModel.onPointMoveImage(event);
+        }
+      },
       onPointerSignal: inputModel.onPointerSignalImage,
       onPointerPanZoomStart: inputModel.onPointerPanZoomStart,
       onPointerPanZoomUpdate: inputModel.onPointerPanZoomUpdate,

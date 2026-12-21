@@ -1,5 +1,6 @@
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_hbb/common/widgets/remote_input.dart';
 import 'package:flutter_hbb/mobile/widgets/android_keyboard_shortcut.dart';
 import 'package:flutter_hbb/mobile/widgets/android_remote_gestures.dart';
 import 'package:flutter_hbb/mobile/widgets/android_sidebar.dart';
@@ -11,6 +12,8 @@ import 'package:get/get.dart';
 class _Input extends Fake implements InputModel {
   final buttons = <(String, MouseButtons)>[];
   final wheel = <int>[];
+  final rawMotion = <PointerEvent>[];
+  final rawScroll = <PointerEvent>[];
 
   @override
   bool ctrl = false;
@@ -34,6 +37,32 @@ class _Input extends Fake implements InputModel {
 
   @override
   Future<void> scroll(int y) async => wheel.add(y);
+
+  @override
+  void onPointHoverImage(PointerHoverEvent event) => rawMotion.add(event);
+
+  @override
+  void onPointDownImage(PointerDownEvent event) {}
+
+  @override
+  void onPointMoveImage(PointerMoveEvent event) => rawMotion.add(event);
+
+  @override
+  void onPointUpImage(PointerUpEvent event) {}
+
+  @override
+  void onPointerSignalImage(PointerSignalEvent event) => rawScroll.add(event);
+
+  @override
+  void onPointerPanZoomStart(PointerPanZoomStartEvent event) =>
+      rawScroll.add(event);
+
+  @override
+  void onPointerPanZoomUpdate(PointerPanZoomUpdateEvent event) =>
+      rawScroll.add(event);
+
+  @override
+  void onPointerPanZoomEnd(PointerPanZoomEndEvent event) => rawScroll.add(event);
 
   @override
   void resetModifiers() => ctrl = false;
@@ -211,6 +240,7 @@ void main() {
                 key: key, ffi: ffi, child: const SizedBox.expand()),
             AndroidKeyboardShortcut(
               keyboardVisible: keyboardVisible,
+              onEnter: null,
               onPointerDown: () => key.currentState?.cancelGesture(),
               onToggle: () =>
                   setState(() => keyboardVisible = !keyboardVisible),
@@ -304,6 +334,65 @@ void main() {
     expect(ffi.inputModel.buttons, isEmpty);
   });
 
+  testWidgets('external scrolling reaches raw input without synthetic motion',
+      (tester) async {
+    final ffi = _Ffi(true);
+    await tester.pumpWidget(MaterialApp(
+      home: RawPointerMouseRegion(
+        inputModel: ffi.inputModel,
+        ignoreSynthesizedMouseMotion: true,
+        child: AndroidRemoteGestures(ffi: ffi, child: const SizedBox.expand()),
+      ),
+    ));
+    const point = Offset(100, 100);
+    const mouse = PointerDeviceKind.mouse;
+    await tester.sendEventToBinding(
+        const PointerHoverEvent(kind: mouse, position: point));
+    await tester.sendEventToBinding(
+        const PointerHoverEvent(kind: mouse, position: point, synthesized: true));
+    await tester.sendEventToBinding(const PointerScrollEvent(
+        kind: mouse, position: point, scrollDelta: Offset(0, 48)));
+    await tester.sendEventToBinding(const PointerScrollEvent(
+        kind: mouse, position: point, scrollDelta: Offset(0, -48)));
+
+    const mousePointer = 17;
+    final drag =
+        await tester.startGesture(point, kind: mouse, pointer: mousePointer);
+    await tester.pump(kLongPressTimeout);
+    await drag.moveBy(const Offset(0, 20));
+    await tester.sendEventToBinding(PointerMoveEvent(
+        pointer: mousePointer,
+        kind: mouse,
+        position: point,
+        synthesized: true));
+    await drag.up();
+
+    final trackpad =
+        await tester.createGesture(kind: PointerDeviceKind.trackpad);
+    await trackpad.panZoomStart(point);
+    await trackpad.panZoomUpdate(point, pan: const Offset(0, 24));
+    await trackpad.panZoomEnd();
+
+    expect(
+        ffi.inputModel.rawScroll
+            .whereType<PointerScrollEvent>()
+            .map((event) => event.scrollDelta.dy),
+        [48, -48]);
+    expect(
+        ffi.inputModel.rawScroll
+            .whereType<PointerPanZoomUpdateEvent>()
+            .single
+            .panDelta,
+        const Offset(0, 24));
+    expect(ffi.inputModel.rawMotion, [
+      isA<PointerHoverEvent>(),
+      isA<PointerMoveEvent>(),
+    ]);
+    expect(ffi.inputModel.buttons, isEmpty);
+    expect(ffi.inputModel.wheel, isEmpty);
+    expect(ffi.cursorModel.positions, isEmpty);
+  });
+
   testWidgets('pinching near fit recenters and cannot zoom below fit',
       (tester) async {
     final ffi = _Ffi(false);
@@ -351,6 +440,7 @@ void main() {
               onPointerDown: () => key.currentState?.cancelGesture(),
               onReset: () => key.currentState?.resetView(),
               onPanel: () {},
+              onScale: () {},
               onKeyboard: null,
               onShowDesktop: null,
               onWindows: null,

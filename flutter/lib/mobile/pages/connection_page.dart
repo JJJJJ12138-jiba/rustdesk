@@ -225,8 +225,10 @@ class _ConnectionPageState extends State<ConnectionPage> {
                         minFontSize: 18,
                         autocorrect: false,
                         enableSuggestions: false,
-                        keyboardType: TextInputType.visiblePassword,
-                        // keyboardType: TextInputType.number,
+                        obscureText: false,
+                        keyboardType: isAndroid && !isWeb
+                            ? TextInputType.text
+                            : TextInputType.visiblePassword,
                         onChanged: (String text) {
                           _idController.id = text;
                         },
@@ -352,7 +354,25 @@ class _ConnectionPageState extends State<ConnectionPage> {
       if (isWebDesktop)
         getConnectionPageTitle(context, true)
             .marginOnly(bottom: 10, top: 15, left: 12),
-      w
+      w,
+      if (isAndroid && !isWeb)
+        Padding(
+          padding: const EdgeInsets.only(bottom: 8),
+          child: Wrap(
+            alignment: WrapAlignment.center,
+            spacing: 8,
+            children: [
+              ActionChip(
+                label: const Text('局域网 192.168.1.6'),
+                onPressed: () => connect(context, '192.168.1.6'),
+              ),
+              ActionChip(
+                label: const Text('Tailscale 100.65.48.36'),
+                onPressed: () => connect(context, '100.65.48.36'),
+              ),
+            ],
+          ),
+        ),
     ]);
     return Align(
         alignment: Alignment.topCenter,
