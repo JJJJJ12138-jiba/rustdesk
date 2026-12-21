@@ -8,6 +8,7 @@ import 'package:flutter_hbb/consts.dart';
 import 'package:flutter_hbb/mobile/widgets/android_keyboard_shortcut.dart';
 import 'package:flutter_hbb/mobile/widgets/android_remote_gestures.dart';
 import 'package:flutter_hbb/mobile/widgets/android_scale_picker.dart';
+import 'package:flutter_hbb/mobile/widgets/android_shortcut_keys.dart';
 import 'package:flutter_hbb/mobile/widgets/android_sidebar.dart';
 import 'package:flutter_hbb/mobile/widgets/floating_mouse.dart';
 import 'package:flutter_hbb/mobile/widgets/floating_mouse_widgets.dart';
@@ -129,6 +130,8 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
   final _androidTouchKey = GlobalKey<AndroidRemoteGesturesState>();
   final _androidMouseKey = GlobalKey<AndroidRemoteGesturesState>();
   final _androidScaleBaselines = <int, Size>{};
+  bool _androidKeysVisible = true;
+  bool _pasteInProgress = false;
   Timer? _iosKeyboardWorkaroundTimer;
   Timer? _androidImmersiveRetry;
 
@@ -602,6 +605,50 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
     ));
   }
 
+  bool get _canSendAndroidKey =>
+      inputModel.keyboardInputAllowed &&
+      inputModel.keyboardPerm &&
+      !inputModel.isViewOnly;
+
+  void _sendAndroidFloatingKey(String key, {bool modified = false}) {
+    if (!_canSendAndroidKey) return;
+    if (modified) {
+      sendPrompt(gFFI.ffiModel.pi.platform == kPeerPlatformMacOS, key);
+    } else {
+      inputModel.inputKey(key);
+    }
+  }
+
+  Future<void> _pasteOnAndroid(bool isMac) async {
+    if (_pasteInProgress || !inputModel.keyboardInputAllowed) return;
+    _pasteInProgress = true;
+    try {
+      final ffi = gFFI;
+      final syncEnabled = ffi.ffiModel.permissions['clipboard'] != false &&
+          !ffi.ffiModel.viewOnly &&
+          !bind.sessionGetToggleOptionSync(
+              sessionId: ffi.sessionId, arg: 'disable-clipboard');
+      if (syncEnabled) {
+        try {
+          if (await ffi.invokeMethod('try_sync_clipboard')) {
+            // Android queues the update for the Rust clipboard poll (333 ms).
+            await Future<void>.delayed(const Duration(milliseconds: 350));
+          }
+        } on PlatformException catch (error) {
+          debugPrint('Could not sync the Android clipboard: ${error.code}');
+        }
+      }
+      if (mounted &&
+          identical(gFFI, ffi) &&
+          WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed &&
+          inputModel.keyboardInputAllowed) {
+        sendPrompt(isMac, 'VK_V');
+      }
+    } finally {
+      _pasteInProgress = false;
+    }
+  }
+
   Future<void> _showAndroidScale() async {
     final session = sessionId;
     final model = gFFI.ffiModel;
@@ -683,6 +730,11 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
                           _androidGesturesKey.currentState?.cancelGesture(),
                       onPanel: () => showActions(widget.id),
                       onScale: _showAndroidScale,
+                      keysVisible: canSend && _androidKeysVisible,
+                      onToggleKeys: canSend
+                          ? () => setState(
+                              () => _androidKeysVisible = !_androidKeysVisible)
+                          : null,
                       onKeyboard: canSend ? _toggleAndroidKeyboard : null,
                       onShowDesktop: canSend && (windows || mac)
                           ? () => _sendAndroidSidebarShortcut(
@@ -726,6 +778,25 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
                     }
                   }
                 : null,
+          );
+        }),
+        Obx(() {
+          final ready =
+              ffiModel.pi.isSet.isTrue && ffiModel.waitForFirstImage.isFalse;
+          final canSend = ffiModel.keyboard && !ffiModel.viewOnly;
+          final mac = ffiModel.pi.platform == kPeerPlatformMacOS;
+          return AndroidShortcutKeys(
+            visible:
+                ready && canSend && _androidKeysVisible && !_showGestureHelp,
+            keyboardVisible: keyboardVisible,
+            isMac: mac,
+            onPointerDown: () =>
+                _androidGesturesKey.currentState?.cancelGesture(),
+            onKey: _sendAndroidFloatingKey,
+            onModifiedKey: (key) => _sendAndroidFloatingKey(key, modified: true),
+            onPaste: () {
+              if (_canSendAndroidKey) unawaited(_pasteOnAndroid(mac));
+            },
           );
         }),
       ],
@@ -989,7 +1060,8 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
           return KeyHelpTools(
               keyboardIsVisible: keyboardVisibilityController.isVisible &&
                   (_showEdit || chatKeyboardRequested),
-              showGestureHelp: _showGestureHelp);
+              showGestureHelp: _showGestureHelp,
+              onAndroidPaste: _pasteOnAndroid);
         }),
         if (showCursorPaint) CursorPaint(widget.id),
         if (gFFI.ffiModel.touchMode)
@@ -1268,12 +1340,15 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
 class KeyHelpTools extends StatefulWidget {
   final bool keyboardIsVisible;
   final bool showGestureHelp;
+  final Future<void> Function(bool isMac) onAndroidPaste;
 
   /// need to show by external request, etc [keyboardIsVisible] or [changeTouchMode]
   bool get requestShow => keyboardIsVisible || showGestureHelp;
 
   KeyHelpTools(
-      {required this.keyboardIsVisible, required this.showGestureHelp});
+      {required this.keyboardIsVisible,
+      required this.showGestureHelp,
+      required this.onAndroidPaste});
 
   @override
   State<KeyHelpTools> createState() => _KeyHelpToolsState();
@@ -1285,7 +1360,6 @@ class _KeyHelpToolsState extends State<KeyHelpTools> {
   var _pin = false;
   final _keyboardVisibilityController = KeyboardVisibilityController();
   final _key = GlobalKey();
-  bool _pasteInProgress = false;
 
   InputModel get inputModel => gFFI.inputModel;
 
@@ -1324,36 +1398,6 @@ class _KeyHelpToolsState extends State<KeyHelpTools> {
     }
   }
 
-  Future<void> _pasteOnAndroid(bool isMac) async {
-    if (_pasteInProgress || !inputModel.keyboardInputAllowed) return;
-    _pasteInProgress = true;
-    try {
-      final ffi = gFFI;
-      final syncEnabled = ffi.ffiModel.permissions['clipboard'] != false &&
-          !ffi.ffiModel.viewOnly &&
-          !bind.sessionGetToggleOptionSync(
-              sessionId: ffi.sessionId, arg: 'disable-clipboard');
-      if (syncEnabled) {
-        try {
-          if (await ffi.invokeMethod('try_sync_clipboard')) {
-            // Android queues the update for the Rust clipboard poll (333 ms).
-            await Future<void>.delayed(const Duration(milliseconds: 350));
-          }
-        } on PlatformException catch (error) {
-          debugPrint('Could not sync the Android clipboard: ${error.code}');
-        }
-      }
-      if (mounted &&
-          identical(gFFI, ffi) &&
-          WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed &&
-          inputModel.keyboardInputAllowed) {
-        sendPrompt(isMac, 'VK_V');
-      }
-    } finally {
-      _pasteInProgress = false;
-    }
-  }
-
   Widget _buildAndroidToolbar() {
     if (!widget.keyboardIsVisible) {
       gFFI.cursorModel.keyHelpToolsVisibilityChanged(null, false);
@@ -1387,7 +1431,7 @@ class _KeyHelpToolsState extends State<KeyHelpTools> {
           ),
           TextButton(
             style: style,
-            onPressed: () => _pasteOnAndroid(isMac),
+            onPressed: () => widget.onAndroidPaste(isMac),
             child: Text('$modifier+V'),
           ),
         ],

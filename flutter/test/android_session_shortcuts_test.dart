@@ -1,9 +1,141 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_hbb/mobile/widgets/android_keyboard_shortcut.dart';
 import 'package:flutter_hbb/mobile/widgets/android_scale_picker.dart';
+import 'package:flutter_hbb/mobile/widgets/android_shortcut_keys.dart';
+import 'package:flutter_hbb/mobile/widgets/android_sidebar.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  testWidgets('Sidebar toggles Keys and the IME hides them temporarily',
+      (tester) async {
+    var visible = true;
+    var keyboardVisible = false;
+    late StateSetter rebuild;
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: StatefulBuilder(builder: (context, setState) {
+          rebuild = setState;
+          return Stack(
+            fit: StackFit.expand,
+            children: [
+              Align(
+                alignment: Alignment.centerRight,
+                child: AndroidSidebar(
+                  visible: !keyboardVisible,
+                  zoomed: false,
+                  onPointerDown: () {},
+                  onPanel: () {},
+                  onScale: () {},
+                  onKeyboard: null,
+                  onShowDesktop: null,
+                  onReset: () {},
+                  onWindows: null,
+                  keysVisible: visible,
+                  onToggleKeys: () => setState(() => visible = !visible),
+                ),
+              ),
+              AndroidShortcutKeys(
+                visible: visible,
+                keyboardVisible: keyboardVisible,
+                isMac: false,
+                onPointerDown: () {},
+                onKey: (_) {},
+                onModifiedKey: (_) {},
+                onPaste: () {},
+              ),
+            ],
+          );
+        }),
+      ),
+    ));
+
+    expect(find.text('Ctrl+C'), findsOneWidget);
+    await tester.tap(find.text('Keys'));
+    await tester.pumpAndSettle();
+    expect(find.text('Esc'), findsNothing);
+    await tester.tap(find.text('Keys'));
+    await tester.pumpAndSettle();
+    expect(find.text('Esc'), findsOneWidget);
+
+    rebuild(() => keyboardVisible = true);
+    await tester.pumpAndSettle();
+    expect(find.text('Esc'), findsNothing);
+    rebuild(() => keyboardVisible = false);
+    await tester.pumpAndSettle();
+    expect(find.text('Esc'), findsOneWidget);
+  });
+
+  testWidgets('Shortcut taps dispatch keys and stay off the remote canvas',
+      (tester) async {
+    var canvasTouches = 0;
+    var cancellations = 0;
+    final sent = <String>[];
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: Stack(
+          fit: StackFit.expand,
+          children: [
+            Listener(
+              behavior: HitTestBehavior.opaque,
+              onPointerDown: (_) => canvasTouches++,
+            ),
+            AndroidShortcutKeys(
+              visible: true,
+              keyboardVisible: false,
+              isMac: true,
+              onPointerDown: () => cancellations++,
+              onKey: sent.add,
+              onModifiedKey: (key) => sent.add('Cmd+$key'),
+              onPaste: () => sent.add('Paste'),
+            ),
+          ],
+        ),
+      ),
+    ));
+    for (final label in [
+      'Esc',
+      'Tab',
+      'Cmd+C',
+      'Cmd+V',
+      'Cmd+Z',
+      'Cmd+A',
+      '⌫'
+    ]) {
+      await tester.tap(find.text(label));
+    }
+    expect(sent, [
+      'VK_ESCAPE',
+      'VK_TAB',
+      'Cmd+VK_C',
+      'Paste',
+      'Cmd+VK_Z',
+      'Cmd+VK_A',
+      'VK_BACK',
+    ]);
+    expect(cancellations, 7);
+    expect(canvasTouches, 0);
+
+    await tester.tapAt(const Offset(16, 80));
+    expect(canvasTouches, 1);
+
+    await tester.binding.setSurfaceSize(const Size(360, 600));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpAndSettle();
+    final scroll = find.byType(SingleChildScrollView);
+    final drag = await tester.startGesture(tester.getCenter(scroll));
+    await drag.moveBy(const Offset(-30, 0));
+    await drag.moveBy(const Offset(-300, 0));
+    await drag.up();
+    await tester.pumpAndSettle();
+    expect(sent, hasLength(7));
+    expect(cancellations, 8);
+    expect(canvasTouches, 1);
+    await tester.tap(find.text('⌫'));
+    expect(sent, hasLength(8));
+    expect(sent.last, 'VK_BACK');
+    expect(canvasTouches, 1);
+  });
+
   testWidgets('Scale picks an advertised mode and offers to restore',
       (tester) async {
     const original = Size(1920, 1080);

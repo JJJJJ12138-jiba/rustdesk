@@ -12,6 +12,8 @@ class AndroidSidebar extends StatefulWidget {
     required this.onShowDesktop,
     required this.onReset,
     required this.onWindows,
+    this.keysVisible = false,
+    this.onToggleKeys,
   });
 
   final bool visible;
@@ -23,6 +25,8 @@ class AndroidSidebar extends StatefulWidget {
   final VoidCallback? onShowDesktop;
   final VoidCallback onReset;
   final VoidCallback? onWindows;
+  final bool keysVisible;
+  final VoidCallback? onToggleKeys;
 
   @override
   State<AndroidSidebar> createState() => _AndroidSidebarState();
@@ -69,6 +73,10 @@ class _AndroidSidebarState extends State<AndroidSidebar> {
                 child: SingleChildScrollView(
                   child: Column(
                     children: [
+                      if (widget.onToggleKeys != null)
+                        _button(Icons.keyboard_command_key,
+                            chinese ? '快捷键' : 'Keys', widget.onToggleKeys,
+                            highlighted: widget.keysVisible),
                       _button(Icons.tune, chinese ? '面板' : 'Panel',
                           widget.onPanel),
                       _button(Icons.aspect_ratio, chinese ? '比例' : 'Scale',
