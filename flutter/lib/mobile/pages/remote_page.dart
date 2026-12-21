@@ -7,6 +7,7 @@ import 'package:flutter_hbb/common/widgets/toolbar.dart';
 import 'package:flutter_hbb/consts.dart';
 import 'package:flutter_hbb/mobile/widgets/android_keyboard_shortcut.dart';
 import 'package:flutter_hbb/mobile/widgets/android_remote_gestures.dart';
+import 'package:flutter_hbb/mobile/widgets/android_scale_picker.dart';
 import 'package:flutter_hbb/mobile/widgets/android_sidebar.dart';
 import 'package:flutter_hbb/mobile/widgets/floating_mouse.dart';
 import 'package:flutter_hbb/mobile/widgets/floating_mouse_widgets.dart';
@@ -127,6 +128,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
   final _uniqueKey = UniqueKey();
   final _androidTouchKey = GlobalKey<AndroidRemoteGesturesState>();
   final _androidMouseKey = GlobalKey<AndroidRemoteGesturesState>();
+  final _androidScaleBaselines = <int, Size>{};
   Timer? _iosKeyboardWorkaroundTimer;
   Timer? _androidImmersiveRetry;
 
@@ -157,6 +159,12 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
   @override
   void initState() {
     super.initState();
+    if (_isNativeAndroid) {
+      unawaited(SystemChrome.setPreferredOrientations(const [
+        DeviceOrientation.landscapeLeft,
+        DeviceOrientation.landscapeRight,
+      ]));
+    }
     gFFI.ffiModel.updateEventListener(sessionId, widget.id);
     gFFI.start(
       widget.id,
@@ -231,6 +239,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
     if (_isNativeAndroid) {
       _androidImmersiveRetry?.cancel();
       _timer?.cancel();
+      unawaited(SystemChrome.setPreferredOrientations(const []));
       unawaited(SystemChrome.setEnabledSystemUIMode(SystemUiMode.manual,
           overlays: SystemUiOverlay.values));
     }
@@ -593,6 +602,53 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
     ));
   }
 
+  Future<void> _showAndroidScale() async {
+    final session = sessionId;
+    final model = gFFI.ffiModel;
+    final peer = model.pi;
+    final index = peer.currentDisplay;
+    final display = peer.tryGetDisplayIfNotAllDisplay(display: index);
+    final current = display == null
+        ? null
+        : Size(display.width.toDouble(), display.height.toDouble());
+    final reportedOriginal = display != null &&
+            display.originalWidth > 0 &&
+            display.originalHeight > 0
+        ? Size(display.originalWidth.toDouble(),
+            display.originalHeight.toDouble())
+        : null;
+    final original =
+        reportedOriginal ?? _androidScaleBaselines[index] ?? current;
+    final modes = <Size>{
+      if (model.keyboard && !model.viewOnly && current != null)
+        for (final mode in peer.resolutions)
+          Size(mode.width.toDouble(), mode.height.toDouble()),
+    };
+    final selected = await showAndroidScalePicker(context,
+        current: current, original: original, modes: modes);
+    if (!mounted ||
+        selected == null ||
+        current == null ||
+        sessionId != session ||
+        !model.keyboard ||
+        model.viewOnly ||
+        model.pi.currentDisplay != index ||
+        model.pi.tryGetDisplayIfNotAllDisplay(display: index) == null ||
+        !model.pi.resolutions.any((mode) =>
+            mode.width == selected.width && mode.height == selected.height)) {
+      return;
+    }
+    if (reportedOriginal == null) {
+      _androidScaleBaselines.putIfAbsent(index, () => current);
+    }
+    await bind.sessionChangeResolution(
+      sessionId: session,
+      display: index,
+      width: selected.width.toInt(),
+      height: selected.height.toInt(),
+    );
+  }
+
   Widget _withAndroidSidebar(bool showActionButton, Widget body) {
     if (!isAndroid || isWeb) return body;
     final keyboardVisible = keyboardVisibilityController.isVisible ||
@@ -626,6 +682,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
                       onPointerDown: () =>
                           _androidGesturesKey.currentState?.cancelGesture(),
                       onPanel: () => showActions(widget.id),
+                      onScale: _showAndroidScale,
                       onKeyboard: canSend ? _toggleAndroidKeyboard : null,
                       onShowDesktop: canSend && (windows || mac)
                           ? () => _sendAndroidSidebarShortcut(
@@ -661,6 +718,14 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
             onPointerDown: () =>
                 _androidGesturesKey.currentState?.cancelGesture(),
             onToggle: _toggleAndroidKeyboard,
+            onEnter: canOpen
+                ? () {
+                    if (inputModel.keyboardInputAllowed &&
+                        !inputModel.isViewOnly) {
+                      inputModel.inputKey('VK_ENTER');
+                    }
+                  }
+                : null,
           );
         }),
       ],

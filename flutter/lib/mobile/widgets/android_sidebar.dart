@@ -7,6 +7,7 @@ class AndroidSidebar extends StatefulWidget {
     required this.zoomed,
     required this.onPointerDown,
     required this.onPanel,
+    required this.onScale,
     required this.onKeyboard,
     required this.onShowDesktop,
     required this.onReset,
@@ -17,6 +18,7 @@ class AndroidSidebar extends StatefulWidget {
   final bool zoomed;
   final VoidCallback onPointerDown;
   final VoidCallback onPanel;
+  final VoidCallback onScale;
   final VoidCallback? onKeyboard;
   final VoidCallback? onShowDesktop;
   final VoidCallback onReset;
@@ -69,6 +71,8 @@ class _AndroidSidebarState extends State<AndroidSidebar> {
                     children: [
                       _button(Icons.tune, chinese ? '面板' : 'Panel',
                           widget.onPanel),
+                      _button(Icons.aspect_ratio, chinese ? '比例' : 'Scale',
+                          widget.onScale),
                       _button(Icons.keyboard_outlined,
                           chinese ? '键盘' : 'Keyboard', widget.onKeyboard),
                       _button(Icons.desktop_windows_outlined,
