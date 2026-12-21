@@ -5,7 +5,9 @@ import 'package:flutter/services.dart';
 import 'package:flutter_hbb/common/shared_state.dart';
 import 'package:flutter_hbb/common/widgets/toolbar.dart';
 import 'package:flutter_hbb/consts.dart';
+import 'package:flutter_hbb/mobile/widgets/android_cursor_speed_picker.dart';
 import 'package:flutter_hbb/mobile/widgets/android_keyboard_shortcut.dart';
+import 'package:flutter_hbb/mobile/widgets/android_photo_upload.dart';
 import 'package:flutter_hbb/mobile/widgets/android_remote_gestures.dart';
 import 'package:flutter_hbb/mobile/widgets/android_scale_picker.dart';
 import 'package:flutter_hbb/mobile/widgets/android_shortcut_keys.dart';
@@ -131,6 +133,9 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
   final _androidMouseKey = GlobalKey<AndroidRemoteGesturesState>();
   final _androidScaleBaselines = <int, Size>{};
   bool _androidKeysVisible = true;
+  late final _androidCursorSpeed = readAndroidCursorSpeed(
+          bind.mainGetLocalOption(key: androidCursorSpeedOption))
+      .obs;
   bool _pasteInProgress = false;
   Timer? _iosKeyboardWorkaroundTimer;
   Timer? _androidImmersiveRetry;
@@ -210,6 +215,11 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
       // side effect of registering callbacks (inside toolbarControls) is
       // what we want here.
       if (mounted) {
+        if (!isWebDesktop) {
+          ShowRemoteCursorState.find(widget.id).value =
+              bind.sessionGetToggleOptionSync(
+                  sessionId: sessionId, arg: 'show-remote-cursor');
+        }
         toolbarControls(context, widget.id, gFFI);
         // Mobile has no DesktopTabController, so tab-switch shortcuts will
         // log a no-handler debug line if a user binds one.
@@ -696,6 +706,15 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
     );
   }
 
+  Future<void> _showAndroidCursorSpeed() async {
+    final speed =
+        await showAndroidCursorSpeedPicker(context, _androidCursorSpeed.value);
+    if (!mounted || speed == null || speed == _androidCursorSpeed.value) return;
+    _androidCursorSpeed.value = speed;
+    await bind.mainSetLocalOption(
+        key: androidCursorSpeedOption, value: speed.toStringAsFixed(1));
+  }
+
   Widget _withAndroidSidebar(bool showActionButton, Widget body) {
     if (!isAndroid || isWeb) return body;
     final keyboardVisible = keyboardVisibilityController.isVisible ||
@@ -730,6 +749,9 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
                           _androidGesturesKey.currentState?.cancelGesture(),
                       onPanel: () => showActions(widget.id),
                       onScale: _showAndroidScale,
+                      onCursorSpeed:
+                          ffiModel.touchMode ? null : _showAndroidCursorSpeed,
+                      onPhoto: () => takeAndSendAndroidPhoto(context, widget.id),
                       keysVisible: canSend && _androidKeysVisible,
                       onToggleKeys: canSend
                           ? () => setState(
@@ -1038,8 +1060,11 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
   Widget getTouchBody() {
     final body = getBodyForMobile();
     if (isAndroid && !isWeb) {
-      return AndroidRemoteGestures(
-          key: _androidGesturesKey, ffi: gFFI, child: body);
+      return Obx(() => AndroidRemoteGestures(
+          key: _androidGesturesKey,
+          ffi: gFFI,
+          cursorSpeed: _androidCursorSpeed.value,
+          child: body));
     }
     if (inputModel.isPhysicalMouse.value) return body;
     return RawTouchGestureDetectorRegion(child: body, ffi: gFFI);
@@ -1063,7 +1088,15 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
               showGestureHelp: _showGestureHelp,
               onAndroidPaste: _pasteOnAndroid);
         }),
-        if (showCursorPaint) CursorPaint(widget.id),
+        Obx(() {
+          final enabled = ShowRemoteCursorState.find(widget.id).value;
+          return showCursorPaint &&
+                  enabled &&
+                  bind.sessionGetToggleOptionSync(
+                      sessionId: sessionId, arg: 'show-remote-cursor')
+              ? CursorPaint(widget.id)
+              : const SizedBox.shrink();
+        }),
         if (gFFI.ffiModel.touchMode)
           FloatingMouse(
             ffi: gFFI,

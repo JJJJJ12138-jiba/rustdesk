@@ -14,6 +14,8 @@ class AndroidSidebar extends StatefulWidget {
     required this.onWindows,
     this.keysVisible = false,
     this.onToggleKeys,
+    this.onCursorSpeed,
+    this.onPhoto,
   });
 
   final bool visible;
@@ -27,6 +29,8 @@ class AndroidSidebar extends StatefulWidget {
   final VoidCallback? onWindows;
   final bool keysVisible;
   final VoidCallback? onToggleKeys;
+  final VoidCallback? onCursorSpeed;
+  final VoidCallback? onPhoto;
 
   @override
   State<AndroidSidebar> createState() => _AndroidSidebarState();
@@ -81,6 +85,12 @@ class _AndroidSidebarState extends State<AndroidSidebar> {
                           widget.onPanel),
                       _button(Icons.aspect_ratio, chinese ? '比例' : 'Scale',
                           widget.onScale),
+                      if (widget.onCursorSpeed != null)
+                        _button(Icons.speed, chinese ? '速度' : 'Speed',
+                            widget.onCursorSpeed),
+                      if (widget.onPhoto != null)
+                        _button(Icons.photo_camera_outlined,
+                            chinese ? '拍照' : 'Photo', widget.onPhoto),
                       _button(Icons.keyboard_outlined,
                           chinese ? '键盘' : 'Keyboard', widget.onKeyboard),
                       _button(Icons.desktop_windows_outlined,

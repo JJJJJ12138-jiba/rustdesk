@@ -28,10 +28,12 @@ class AndroidRemoteGestures extends StatefulWidget {
     super.key,
     required this.ffi,
     required this.child,
+    this.cursorSpeed = 1.0,
   });
 
   final FFI ffi;
   final Widget child;
+  final double cursorSpeed;
 
   @override
   AndroidRemoteGesturesState createState() => AndroidRemoteGesturesState();
@@ -239,7 +241,8 @@ class AndroidRemoteGesturesState extends State<AndroidRemoteGestures>
         _singleMoved = true;
       }
       if (!_singleMoved && !isSpecialHoldDragActive) return;
-      final delta = event.localDelta;
+      final delta =
+          _touchMode ? event.localDelta : event.localDelta * widget.cursorSpeed;
       if (_input.relativeMouseMode.value) {
         unawaited(_input.sendMobileRelativeMouseMove(delta.dx, delta.dy));
       } else if (_pressedButton != null || !_touchMode) {
