@@ -19,7 +19,9 @@ import android.os.Bundle
 import android.os.Build
 import android.os.IBinder
 import android.util.Log
+import android.view.InputDevice
 import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.WindowManager
 import android.media.MediaCodecInfo
 import android.media.MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface
@@ -55,6 +57,8 @@ class MainActivity : FlutterActivity() {
 
     private val channelTag = "mChannel"
     private val logTag = "mMainActivity"
+    private var mouseWheelChannel: MethodChannel? = null
+    private var mouseWheelActive = false
     private var mainService: MainService? = null
     private sealed class PendingPicker {
         data class ImportFiles(val result: MethodChannel.Result) : PendingPicker()
@@ -82,6 +86,19 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        mouseWheelChannel = MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            "com.rusttable.remote/mouse_wheel"
+        ).also { channel ->
+            channel.setMethodCallHandler { call, result ->
+                if (call.method == "setActive") {
+                    mouseWheelActive = call.arguments == true
+                    result.success(null)
+                } else {
+                    result.notImplemented()
+                }
+            }
+        }
         photoUpload.register(flutterEngine.dartExecutor.binaryMessenger)
         if (MainService.isReady) {
             Intent(activity, MainService::class.java).also {
@@ -100,6 +117,29 @@ class MainActivity : FlutterActivity() {
                 Log.e("MainActivity", "Failed to setCodecInfo: ${e.message}", e)
             }
         }
+    }
+
+    override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        mouseWheelActive = false
+        mouseWheelChannel?.setMethodCallHandler(null)
+        mouseWheelChannel = null
+        super.cleanUpFlutterEngine(flutterEngine)
+    }
+
+    override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
+        val channel = mouseWheelChannel
+        if (mouseWheelActive && channel != null && event.actionMasked == MotionEvent.ACTION_SCROLL &&
+            (event.isFromSource(InputDevice.SOURCE_CLASS_POINTER) ||
+                event.isFromSource(InputDevice.SOURCE_MOUSE_RELATIVE))
+        ) {
+            val dx = event.getAxisValue(MotionEvent.AXIS_HSCROLL)
+            val dy = event.getAxisValue(MotionEvent.AXIS_VSCROLL)
+            if (dx != 0f || dy != 0f) {
+                channel.invokeMethod("wheel", mapOf("dx" to dx.toDouble(), "dy" to dy.toDouble()))
+                return true
+            }
+        }
+        return super.dispatchGenericMotionEvent(event)
     }
 
     override fun onResume() {

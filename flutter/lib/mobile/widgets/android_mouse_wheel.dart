@@ -1,0 +1,39 @@
+import 'package:flutter/services.dart';
+
+import '../../models/wheel_notch_accumulator.dart';
+
+class AndroidMouseWheel {
+  static const _channel = MethodChannel('com.rusttable.remote/mouse_wheel');
+  final Future<void> Function(int x, int y) _sendWheel;
+  final _notches = WheelNotchAccumulator(maxNotches: 1);
+
+  AndroidMouseWheel(this._sendWheel);
+
+  Future<void> attach() {
+    _channel.setMethodCallHandler(_handle);
+    return _channel.invokeMethod<void>('setActive', true);
+  }
+
+  Future<void> detach() {
+    _channel.setMethodCallHandler(null);
+    _notches.reset();
+    return _channel.invokeMethod<void>('setActive', false);
+  }
+
+  Future<void> _handle(MethodCall call) async {
+    if (call.method != 'wheel') throw MissingPluginException(call.method);
+    final arguments = call.arguments;
+    if (arguments is! Map) return;
+    final dx = arguments['dx'];
+    final dy = arguments['dy'];
+    if (dx is! num || dy is! num || !dx.isFinite || !dy.isFinite) return;
+
+    // Android's native axis signs already match the remote wheel protocol.
+    final delta = Offset(dx.toDouble(), dy.toDouble());
+    final steps = _notches.add(delta, 1) ??
+        (delta.dx.abs() > delta.dy.abs()
+            ? (x: delta.dx.sign.toInt(), y: 0)
+            : (x: 0, y: delta.dy.sign.toInt()));
+    if (steps.x != 0 || steps.y != 0) await _sendWheel(steps.x, steps.y);
+  }
+}

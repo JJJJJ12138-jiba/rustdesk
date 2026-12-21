@@ -7,6 +7,7 @@ import 'package:flutter_hbb/common/widgets/toolbar.dart';
 import 'package:flutter_hbb/consts.dart';
 import 'package:flutter_hbb/mobile/widgets/android_cursor_speed_picker.dart';
 import 'package:flutter_hbb/mobile/widgets/android_keyboard_shortcut.dart';
+import 'package:flutter_hbb/mobile/widgets/android_mouse_wheel.dart';
 import 'package:flutter_hbb/mobile/widgets/android_photo_upload.dart';
 import 'package:flutter_hbb/mobile/widgets/android_remote_gestures.dart';
 import 'package:flutter_hbb/mobile/widgets/android_scale_picker.dart';
@@ -154,6 +155,8 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
   InputModel get inputModel => gFFI.inputModel;
   SessionID get sessionId => gFFI.sessionId;
   bool get _isNativeAndroid => isAndroid && !isWeb;
+  late final _androidMouseWheel =
+      AndroidMouseWheel(inputModel.sendAndroidMouseWheel);
 
   final TextEditingController _textController =
       TextEditingController(text: initText);
@@ -181,6 +184,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
       isSharedPassword: widget.isSharedPassword,
       forceRelay: widget.forceRelay,
     );
+    if (_isNativeAndroid) unawaited(_androidMouseWheel.attach());
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       if (_isNativeAndroid) {
@@ -250,6 +254,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
     HardwareKeyboard.instance.removeHandler(_handleLocalKeyEvent);
     WidgetsBinding.instance.removeObserver(this);
     if (_isNativeAndroid) {
+      unawaited(_androidMouseWheel.detach());
       _androidImmersiveRetry?.cancel();
       _timer?.cancel();
       unawaited(SystemChrome.setPreferredOrientations(const []));

@@ -1961,6 +1961,12 @@ class InputModel {
     return null;
   }
 
+  Future<void> sendAndroidMouseWheel(int x, int y) async {
+    if (isViewOnly || isViewCamera) return;
+    await bind.sessionSendMouse(
+        sessionId: sessionId, msg: '{"type": "wheel", "x": "$x", "y": "$y"}');
+  }
+
   /// Handle scroll/wheel events.
   /// Note: Scroll events intentionally use absolute positioning even in relative mouse mode.
   /// This is because scroll events don't need relative positioning - they represent
