@@ -18,6 +18,7 @@ import android.content.ClipboardManager
 import android.os.Bundle
 import android.os.Build
 import android.os.IBinder
+import android.os.SystemClock
 import android.util.Log
 import android.view.InputDevice
 import android.view.KeyEvent
@@ -59,6 +60,9 @@ class MainActivity : FlutterActivity() {
     private val logTag = "mMainActivity"
     private var mouseWheelChannel: MethodChannel? = null
     private var mouseWheelActive = false
+    private var debugEnabled = false
+    private var lastInputDebugLine: String? = null
+    private var lastInputDebugTime = 0L
     private var mainService: MainService? = null
     private sealed class PendingPicker {
         data class ImportFiles(val result: MethodChannel.Result) : PendingPicker()
@@ -91,11 +95,17 @@ class MainActivity : FlutterActivity() {
             "com.rusttable.remote/mouse_wheel"
         ).also { channel ->
             channel.setMethodCallHandler { call, result ->
-                if (call.method == "setActive") {
-                    mouseWheelActive = call.arguments == true
-                    result.success(null)
-                } else {
-                    result.notImplemented()
+                when (call.method) {
+                    "setActive" -> {
+                        mouseWheelActive = call.arguments == true
+                        if (!mouseWheelActive) setInputDebug(false)
+                        result.success(null)
+                    }
+                    "setDebug" -> {
+                        setInputDebug(mouseWheelActive && call.arguments == true)
+                        result.success(null)
+                    }
+                    else -> result.notImplemented()
                 }
             }
         }
@@ -121,9 +131,69 @@ class MainActivity : FlutterActivity() {
 
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
         mouseWheelActive = false
+        setInputDebug(false)
         mouseWheelChannel?.setMethodCallHandler(null)
         mouseWheelChannel = null
         super.cleanUpFlutterEngine(flutterEngine)
+    }
+
+    private fun setInputDebug(enabled: Boolean) {
+        debugEnabled = enabled
+        lastInputDebugLine = null
+    }
+
+    private fun emitInputDebug(line: String, repeatable: Boolean = false) {
+        val now = SystemClock.uptimeMillis()
+        if (repeatable && line == lastInputDebugLine && now - lastInputDebugTime < 120) return
+        lastInputDebugLine = line
+        lastInputDebugTime = now
+        Log.d("RustTableInput", line)
+        mouseWheelChannel?.invokeMethod("debugEvent", line)
+    }
+
+    private fun debugMotionEvent(tag: String, event: MotionEvent, marker: String = "") {
+        if (!debugEnabled || !mouseWheelActive) return
+        val action = event.actionMasked
+        val count = event.pointerCount
+        val tool = when (if (count > 0) event.getToolType(0) else MotionEvent.TOOL_TYPE_UNKNOWN) {
+            MotionEvent.TOOL_TYPE_FINGER -> "FINGER"
+            MotionEvent.TOOL_TYPE_MOUSE -> "MOUSE"
+            MotionEvent.TOOL_TYPE_STYLUS -> "STYLUS"
+            MotionEvent.TOOL_TYPE_ERASER -> "ERASER"
+            else -> "UNKNOWN"
+        }
+        val axes = if (count > 0) {
+            "x=${Math.round(event.x)} y=${Math.round(event.y)} " +
+                "v=${event.getAxisValue(MotionEvent.AXIS_VSCROLL)} " +
+                "h=${event.getAxisValue(MotionEvent.AXIS_HSCROLL)}"
+        } else {
+            "x=- y=- v=- h=-"
+        }
+        val classification = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val value = event.classification
+            val name = when (value) {
+                MotionEvent.CLASSIFICATION_NONE -> "NONE"
+                MotionEvent.CLASSIFICATION_AMBIGUOUS_GESTURE -> "AMBIGUOUS_GESTURE"
+                MotionEvent.CLASSIFICATION_DEEP_PRESS -> "DEEP_PRESS"
+                MotionEvent.CLASSIFICATION_TWO_FINGER_SWIPE -> "TWO_FINGER_SWIPE"
+                4 -> "MULTI_FINGER_SWIPE" // Android's SDK hides this constant.
+                else -> value.toString()
+            }
+            " cls=$name"
+        } else {
+            ""
+        }
+        val actionName = MotionEvent.actionToString(action).removePrefix("ACTION_")
+        emitInputDebug(
+            "$tag $actionName src=0x${Integer.toHexString(event.source)} tool=$tool n=$count " +
+                "$axes btn=${event.buttonState}$classification$marker",
+            action == MotionEvent.ACTION_MOVE || action == MotionEvent.ACTION_HOVER_MOVE
+        )
+    }
+
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        debugMotionEvent("T", event)
+        return super.dispatchTouchEvent(event)
     }
 
     override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
@@ -135,10 +205,12 @@ class MainActivity : FlutterActivity() {
             val dx = event.getAxisValue(MotionEvent.AXIS_HSCROLL)
             val dy = event.getAxisValue(MotionEvent.AXIS_VSCROLL)
             if (dx != 0f || dy != 0f) {
+                debugMotionEvent("G", event, " [WHEEL!]")
                 channel.invokeMethod("wheel", mapOf("dx" to dx.toDouble(), "dy" to dy.toDouble()))
                 return true
             }
         }
+        debugMotionEvent("G", event, " [PASS]")
         return super.dispatchGenericMotionEvent(event)
     }
 
@@ -154,6 +226,17 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (debugEnabled && mouseWheelActive) {
+            val action = when (event.action) {
+                KeyEvent.ACTION_DOWN -> "DOWN"
+                KeyEvent.ACTION_UP -> "UP"
+                else -> event.action.toString()
+            }
+            emitInputDebug(
+                "K $action key=${KeyEvent.keyCodeToString(event.keyCode)} " +
+                    "src=0x${Integer.toHexString(event.source)}"
+            )
+        }
         if (event.action == KeyEvent.ACTION_DOWN &&
             KeyEvent.isModifierKey(event.keyCode) && currentFocus == null) {
             // Android can drop modifier-first input when the native view has no focus.

@@ -730,6 +730,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
       fit: StackFit.expand,
       children: [
         body,
+        AndroidInputDebugOverlay(lines: _androidMouseWheel.debugLines),
         SafeArea(
           child: LayoutBuilder(builder: (context, constraints) {
             final viewport = constraints.biggest;
@@ -757,6 +758,12 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
                       onCursorSpeed:
                           ffiModel.touchMode ? null : _showAndroidCursorSpeed,
                       onPhoto: () => takeAndSendAndroidPhoto(context, widget.id),
+                      inputDebugEnabled:
+                          _androidMouseWheel.debugLines.value != null,
+                      onToggleInputDebug: () => setState(() {
+                        unawaited(_androidMouseWheel.setDebug(
+                            _androidMouseWheel.debugLines.value == null));
+                      }),
                       keysVisible: canSend && _androidKeysVisible,
                       onToggleKeys: canSend
                           ? () => setState(

@@ -1,3 +1,6 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 import '../../models/wheel_notch_accumulator.dart';
@@ -6,6 +9,7 @@ class AndroidMouseWheel {
   static const _channel = MethodChannel('com.rusttable.remote/mouse_wheel');
   final Future<void> Function(int x, int y) _sendWheel;
   final _notches = WheelNotchAccumulator(maxNotches: 1);
+  final debugLines = ValueNotifier<List<String>?>(null);
 
   AndroidMouseWheel(this._sendWheel);
 
@@ -17,10 +21,28 @@ class AndroidMouseWheel {
   Future<void> detach() {
     _channel.setMethodCallHandler(null);
     _notches.reset();
+    if (debugLines.value != null) unawaited(setDebug(false));
     return _channel.invokeMethod<void>('setActive', false);
   }
 
+  Future<void> setDebug(bool enabled) async {
+    debugLines.value = enabled ? const [] : null;
+    try {
+      await _channel.invokeMethod<void>('setDebug', enabled);
+    } catch (error) {
+      debugPrint('Could not set Android input debug: $error');
+    }
+  }
+
   Future<void> _handle(MethodCall call) async {
+    if (call.method == 'debugEvent') {
+      final lines = debugLines.value;
+      final line = call.arguments;
+      if (lines != null && line is String) {
+        debugLines.value = [...lines.skip(lines.length == 10 ? 1 : 0), line];
+      }
+      return;
+    }
     if (call.method != 'wheel') throw MissingPluginException(call.method);
     final arguments = call.arguments;
     if (arguments is! Map) return;

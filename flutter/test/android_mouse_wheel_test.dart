@@ -1,5 +1,7 @@
+import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_hbb/mobile/widgets/android_mouse_wheel.dart';
+import 'package:flutter_hbb/mobile/widgets/android_sidebar.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -17,15 +19,21 @@ void main() {
 
   late List<(int, int)> sent;
   late List<bool> active;
+  late List<bool> debug;
   late AndroidMouseWheel listener;
 
   setUp(() {
     sent = [];
     active = [];
+    debug = [];
     listener = AndroidMouseWheel((x, y) async => sent.add((x, y)));
     messenger.setMockMethodCallHandler(channel, (call) async {
-      expect(call.method, 'setActive');
-      active.add(call.arguments as bool);
+      if (call.method == 'setDebug') {
+        debug.add(call.arguments as bool);
+      } else {
+        expect(call.method, 'setActive');
+        active.add(call.arguments as bool);
+      }
       return null;
     });
   });
@@ -59,5 +67,46 @@ void main() {
     await wheel(0, 0.25);
     expect(sent, [(0, 1)]);
     await listener.detach();
+  });
+
+  testWidgets('input debug is opt-in, shows the latest events, and resets',
+      (tester) async {
+    const header = 'Input Debug (scroll wheel now)';
+    var remoteTaps = 0;
+    await listener.attach();
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: Stack(
+          fit: StackFit.expand,
+          children: [
+            GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () => remoteTaps++,
+            ),
+            AndroidInputDebugOverlay(lines: listener.debugLines),
+          ],
+        ),
+      ),
+    ));
+    expect(find.text(header), findsNothing);
+    await listener.setDebug(true);
+    for (var i = 0; i < 12; i++) {
+      await messenger.handlePlatformMessage(
+        channel.name,
+        channel.codec.encodeMethodCall(MethodCall('debugEvent', 'G SCROLL $i')),
+        null,
+      );
+    }
+    await tester.pump();
+    expect(find.text('G SCROLL 1'), findsNothing);
+    expect(find.textContaining('G SCROLL'), findsNWidgets(10));
+    expect(tester.getTopLeft(find.text('G SCROLL 11')).dy,
+        greaterThan(tester.getTopLeft(find.text('G SCROLL 2')).dy));
+    await tester.tap(find.text(header), warnIfMissed: false);
+    expect(remoteTaps, 1);
+    await listener.detach();
+    await tester.pump();
+    expect(find.text(header), findsNothing);
+    expect(debug, [true, false]);
   });
 }
