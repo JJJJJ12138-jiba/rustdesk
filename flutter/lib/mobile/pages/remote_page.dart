@@ -757,7 +757,8 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
                       onScale: _showAndroidScale,
                       onCursorSpeed:
                           ffiModel.touchMode ? null : _showAndroidCursorSpeed,
-                      onPhoto: () => takeAndSendAndroidPhoto(context, widget.id),
+                      onPhoto: () =>
+                          chooseAndSendAndroidPhoto(context, widget.id),
                       inputDebugEnabled:
                           _androidMouseWheel.debugLines.value != null,
                       onToggleInputDebug: () => setState(() {

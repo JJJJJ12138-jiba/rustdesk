@@ -94,8 +94,8 @@ class _AndroidSidebarState extends State<AndroidSidebar> {
                         _button(Icons.speed, chinese ? '速度' : 'Speed',
                             widget.onCursorSpeed),
                       if (widget.onPhoto != null)
-                        _button(Icons.photo_camera_outlined,
-                            chinese ? '拍照' : 'Photo', widget.onPhoto),
+                        _button(Icons.photo_outlined,
+                            chinese ? '照片' : 'Photo', widget.onPhoto),
                       if (widget.onToggleInputDebug != null)
                         _button(Icons.bug_report_outlined,
                             chinese ? '调试' : 'Debug', widget.onToggleInputDebug,

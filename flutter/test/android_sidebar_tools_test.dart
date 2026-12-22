@@ -43,7 +43,7 @@ void main() {
     const channel = MethodChannel('com.rusttable.remote/photo');
     final messenger = tester.binding.defaultBinaryMessenger;
     messenger.setMockMethodCallHandler(channel, (call) async {
-      expect(call.method, 'takeAndUpload');
+      expect(call.method, 'captureAndUpload');
       expect(call.arguments, {'targetHost': '100.65.48.36'});
       return {'ok': true, 'clipboard': true, 'bytes': 1000, 'error': null};
     });
@@ -53,7 +53,7 @@ void main() {
       home: Scaffold(
         body: Builder(
           builder: (context) => TextButton(
-            onPressed: () => takeAndSendAndroidPhoto(context, '100.65.48.36'),
+            onPressed: () => chooseAndSendAndroidPhoto(context, '100.65.48.36'),
             child: const Text('Photo'),
           ),
         ),
@@ -61,6 +61,61 @@ void main() {
     ));
     await tester.tap(find.text('Photo'));
     await tester.pumpAndSettle();
+    await tester.tap(find.text('Take photo'));
+    await tester.pumpAndSettle();
     expect(find.textContaining('Ctrl+V'), findsOneWidget);
   });
+
+  for (final cancelled in [false, true]) {
+    testWidgets(
+        cancelled
+            ? 'cancelling the gallery returns without a notification'
+            : 'gallery reports both successful and failed uploads',
+        (tester) async {
+      const channel = MethodChannel('com.rusttable.remote/photo');
+      final messenger = tester.binding.defaultBinaryMessenger;
+      var pickerCalls = 0;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        pickerCalls++;
+        expect(call.method, 'pickAndUpload');
+        expect(call.arguments, {'targetHost': '100.65.48.36'});
+        if (cancelled) return {'ok': false, 'cancelled': true};
+        return {
+          'ok': false,
+          'uploaded': 2,
+          'failed': 1,
+          'total': 3,
+          'clipboard': true,
+          'error': 'invalid_photo',
+        };
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+      await tester.pumpWidget(MaterialApp(
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => TextButton(
+              onPressed: () =>
+                  chooseAndSendAndroidPhoto(context, '100.65.48.36'),
+              child: const Text('Photo'),
+            ),
+          ),
+        ),
+      ));
+      await tester.tap(find.text('Photo'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Choose from gallery'));
+      await tester.pumpAndSettle();
+      expect(pickerCalls, 1);
+      if (cancelled) {
+        expect(find.byType(SnackBar), findsNothing);
+      } else {
+        expect(
+          find.text('Uploaded 2 images to the PC folder. 1 failed. '
+              'Latest upload copied to the PC clipboard.'),
+          findsOneWidget,
+        );
+      }
+    });
+  }
 }
