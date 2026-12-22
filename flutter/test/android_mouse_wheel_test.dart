@@ -9,11 +9,14 @@ void main() {
   final messenger = binding.defaultBinaryMessenger;
   const channel = MethodChannel('com.rusttable.remote/mouse_wheel');
 
-  Future<void> wheel(double dx, double dy) async {
+  Future<void> wheel(double dx, double dy, {bool synthesized = false}) async {
     await messenger.handlePlatformMessage(
         channel.name,
-        channel.codec
-            .encodeMethodCall(MethodCall('wheel', {'dx': dx, 'dy': dy})),
+        channel.codec.encodeMethodCall(MethodCall('wheel', {
+          'dx': dx,
+          'dy': dy,
+          if (synthesized) 'synthesized': true,
+        })),
         null);
   }
 
@@ -67,6 +70,14 @@ void main() {
     await wheel(0, 0.25);
     expect(sent, [(0, 1)]);
     await listener.detach();
+  });
+
+  test('MatePad wheel packets preserve one and two downward notches', () async {
+    await listener.attach();
+    await wheel(0, -1, synthesized: true);
+    await wheel(0, -2, synthesized: true);
+    await listener.detach();
+    expect(sent, [(0, -1), (0, -2)]);
   });
 
   testWidgets('input debug is opt-in, shows the latest events, and resets',

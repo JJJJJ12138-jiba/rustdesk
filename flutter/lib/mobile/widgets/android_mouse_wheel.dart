@@ -52,6 +52,14 @@ class AndroidMouseWheel {
 
     // Android's native axis signs already match the remote wheel protocol.
     final delta = Offset(dx.toDouble(), dy.toDouble());
+    if (arguments['synthesized'] == true) {
+      // The MatePad reports whole notches and may batch several into one move.
+      final horizontal = delta.dx.abs() > delta.dy.abs();
+      final count = (horizontal ? delta.dx : delta.dy).round();
+      if (count != 0)
+        await _sendWheel(horizontal ? count : 0, horizontal ? 0 : count);
+      return;
+    }
     final steps = _notches.add(delta, 1) ??
         (delta.dx.abs() > delta.dy.abs()
             ? (x: delta.dx.sign.toInt(), y: 0)

@@ -60,6 +60,10 @@ class MainActivity : FlutterActivity() {
     private val logTag = "mMainActivity"
     private var mouseWheelChannel: MethodChannel? = null
     private var mouseWheelActive = false
+    private var synthesizedWheelActive = false
+    private var synthesizedWheelPointerId = MotionEvent.INVALID_POINTER_ID
+    private var synthesizedWheelLastX = 0f
+    private var synthesizedWheelLastY = 0f
     private var debugEnabled = false
     private var lastInputDebugLine: String? = null
     private var lastInputDebugTime = 0L
@@ -98,7 +102,10 @@ class MainActivity : FlutterActivity() {
                 when (call.method) {
                     "setActive" -> {
                         mouseWheelActive = call.arguments == true
-                        if (!mouseWheelActive) setInputDebug(false)
+                        if (!mouseWheelActive) {
+                            resetSynthesizedWheel()
+                            setInputDebug(false)
+                        }
                         result.success(null)
                     }
                     "setDebug" -> {
@@ -131,6 +138,7 @@ class MainActivity : FlutterActivity() {
 
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
         mouseWheelActive = false
+        resetSynthesizedWheel()
         setInputDebug(false)
         mouseWheelChannel?.setMethodCallHandler(null)
         mouseWheelChannel = null
@@ -192,8 +200,54 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        val channel = mouseWheelChannel
+        if (mouseWheelActive && channel != null && dispatchSynthesizedWheel(event, channel)) {
+            debugMotionEvent("T", event, " [SYNTH-WHEEL]")
+            return true
+        }
         debugMotionEvent("T", event)
         return super.dispatchTouchEvent(event)
+    }
+
+    private fun resetSynthesizedWheel() {
+        synthesizedWheelActive = false
+        synthesizedWheelPointerId = MotionEvent.INVALID_POINTER_ID
+    }
+
+    private fun dispatchSynthesizedWheel(event: MotionEvent, channel: MethodChannel): Boolean {
+        val action = event.actionMasked
+        val matchesWheel = event.isFromSource(InputDevice.SOURCE_TOUCHSCREEN) &&
+            event.pointerCount == 1 && event.getToolType(0) == MotionEvent.TOOL_TYPE_UNKNOWN &&
+            event.buttonState == 0
+        if (action == MotionEvent.ACTION_DOWN) {
+            resetSynthesizedWheel()
+            if (!matchesWheel) return false
+            synthesizedWheelActive = true
+            synthesizedWheelPointerId = event.getPointerId(0)
+            synthesizedWheelLastX = event.x
+            synthesizedWheelLastY = event.y
+            return true
+        }
+        if (!synthesizedWheelActive) return false
+        if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+            resetSynthesizedWheel()
+            return true
+        }
+        if (!matchesWheel || event.getPointerId(0) != synthesizedWheelPointerId) {
+            resetSynthesizedWheel()
+            return false
+        }
+        if (action == MotionEvent.ACTION_MOVE) {
+            // The MatePad reports 64 coordinate units per wheel notch, including batched notches.
+            val dx = (event.x - synthesizedWheelLastX) / 64.0
+            val dy = (event.y - synthesizedWheelLastY) / 64.0
+            synthesizedWheelLastX = event.x
+            synthesizedWheelLastY = event.y
+            if (dx != 0.0 || dy != 0.0) {
+                channel.invokeMethod("wheel", mapOf("dx" to dx, "dy" to dy, "synthesized" to true))
+            }
+        }
+        return true
     }
 
     override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
